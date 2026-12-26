@@ -42,13 +42,24 @@ def _insert(line: int, col: int, text: str) -> types.TextEdit:
     )
 
 
-def _block_end(entry: Entry) -> Tuple[int, int]:
-    """Fine "sicura" di un blocco: i mark YAML di fine di una collezione block
-    puntano spesso alla colonna 0 della riga del token successivo."""
-    s = entry.value_span
+def _insert_row(doc: Document, line: int, text: str) -> types.TextEdit:
+    """``text`` come riga nuova davanti alla riga ``line``, che puo' essere
+    quella dopo l'ultima anche se il documento non finisce con un a capo."""
+    rows = doc.text.split("\n")
+    if line < len(rows):
+        return _insert(line, 0, text + "\n")
+    return _insert(len(rows) - 1, len(rows[-1]), "\n" + text)
+
+
+def _block_end(doc: Document, entry: Entry) -> int:
+    """La prima riga dopo quelle che il valore occupa.
+
+    Righe vuote e commenti che seguono restano fuori: stanno davanti alla
+    chiave dopo, e di solito parlano di lei."""
+    s = doc.written_span(entry)
     if s.end_col == 0 and s.end_line > s.start_line:
-        return s.end_line, 0
-    return s.end_line + 1, 0
+        return s.end_line      # scalare a blocco: l'a capo finale e' suo
+    return s.end_line + 1
 
 
 def _action(title: str, uri: str, edits: List[types.TextEdit],
@@ -111,19 +122,19 @@ def _convert_walk_edits(doc: Document, epath: KeyPath, cfg: Dict[str, Any],
     base_entry = doc.entry(epath + ("base",))
     if base_entry is None:
         return None
-    edits.append(_edit(base_entry.value_span, yaml_flow(new_base)))
+    edits.append(_edit(doc.written_span(base_entry), yaml_flow(new_base)))
 
     range_entry = doc.entry(epath + ("range",))
     if range_entry is not None and new_range is not None:
-        edits.append(_edit(range_entry.value_span, yaml_flow(new_range)))
+        edits.append(_edit(doc.written_span(range_entry), yaml_flow(new_range)))
     elif range_entry is None and new_range is not None:
         indent = " " * (base_entry.key_span.start_col if base_entry.key_span else 0)
-        line, _ = _block_end(base_entry)
-        edits.append(_insert(line, 0, f"{indent}range: {yaml_flow(new_range)}\n"))
+        edits.append(_insert_row(doc, _block_end(doc, base_entry),
+                                 f"{indent}range: {yaml_flow(new_range)}"))
 
     unit_entry = doc.entry(epath + ("unit",))
     if unit_entry is not None:
-        edits.append(_edit(unit_entry.value_span, dst))
+        edits.append(_edit(doc.written_span(unit_entry), dst))
     else:
         indent = " " * (base_entry.key_span.start_col if base_entry.key_span else 0)
         line = base_entry.key_span.start_line if base_entry.key_span else base_entry.value_span.start_line
@@ -452,9 +463,9 @@ def _move_duration_actions(doc: Document, uri: str, diag: types.Diagnostic,
     if entry is None:
         return []
     start_line = (entry.key_span or entry.value_span).start_line
-    end_line, end_col = _block_end(entry)
+    end_line = _block_end(doc, entry)
     cut = types.TextEdit(
-        range=types.Range(start=_pos(start_line, 0), end=_pos(end_line, end_col)),
+        range=types.Range(start=_pos(start_line, 0), end=_pos(end_line, 0)),
         new_text="")
     text = _duration_text(doc)
     out: List[types.CodeAction] = []
@@ -490,12 +501,12 @@ def _remove_key_action(doc: Document, uri: str, path: KeyPath,
     if entry is None or not path:
         return None
     start_line = (entry.key_span or entry.value_span).start_line
-    end_line, end_col = _block_end(entry)
+    end_line = _block_end(doc, entry)
     return _action(
         f"Rimuovi '{path[-1]}'", uri,
         [types.TextEdit(
             range=types.Range(start=_pos(start_line, 0),
-                              end=_pos(end_line, end_col)),
+                              end=_pos(end_line, 0)),
             new_text="")],
         types.CodeActionKind.QuickFix, [diag])
 
@@ -602,13 +613,13 @@ def _flatten_wrapper_action(doc: Document, uri: str, path: KeyPath,
             return None  # annidamenti ulteriori: meglio a mano
         lines.append(f"{indent}{k}: {yaml_flow(v)}")
     new_text = "\n" + "\n".join(lines) + "\n"
-    end_line, end_col = _block_end(entry)
+    end_line = _block_end(doc, entry)
     return _action(
         "Migra al modello piatto (base/range diretti)", uri,
         [types.TextEdit(
             range=types.Range(start=_pos(entry.key_span.start_line,
                                          entry.key_span.end_col + 1),
-                              end=_pos(end_line, end_col)),
+                              end=_pos(end_line, 0)),
             new_text=new_text)],
         types.CodeActionKind.QuickFix, [diag])
 

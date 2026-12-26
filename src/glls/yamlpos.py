@@ -90,6 +90,31 @@ class Document:
     def entry(self, path: KeyPath) -> Optional[Entry]:
         return self.entries.get(tuple(path))
 
+    def written_span(self, entry: Entry) -> Span:
+        """Lo span del valore **com'e' scritto**, dal primo all'ultimo token.
+
+        ``value_span`` viene dai mark del nodo, e chi modifica il testo non
+        puo' fidarsene in due casi: una collezione a blocco finisce, per YAML,
+        sull'inizio del token seguente (la chiave dopo, oltre righe vuote e
+        commenti), e un alias ha i mark dell'ancora a cui punta."""
+        span, key = entry.value_span, entry.key_span
+        start = (span.start_line, span.start_col)
+        end = (span.end_line, span.end_col)
+        is_alias = key is not None and start < (key.start_line, key.start_col)
+        last = end
+        for token in yaml.scan(self.text, Loader=yaml.SafeLoader):
+            at = (token.start_mark.line, token.start_mark.column)
+            to = (token.end_mark.line, token.end_mark.column)
+            if is_alias:
+                if (isinstance(token, yaml.AliasToken)
+                        and at >= (key.end_line, key.end_col)):
+                    return Span(*at, *to)
+            elif at >= end:
+                break
+            else:
+                last = to
+        return Span(*start, *last)
+
     def iter_entries(self) -> Iterator[Entry]:
         return iter(self.entries.values())
 
