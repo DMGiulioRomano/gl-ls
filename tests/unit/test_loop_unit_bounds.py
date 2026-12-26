@@ -7,7 +7,8 @@ fine del file, qualunque durata abbia.
 
 La issue diceva «tieni solo i bound uguali a 0». Il codice di granstudies
 (``bounds._sample_fraction_bounds``) e' andato oltre — pavimento 0 su tutte e
-tre le chiavi, tetto 1 — e qui vale il codice.
+tre le chiavi, tetto 1 — e qui vale il codice. Per ``loop_dur`` lo zero e' fuori
+(granstudies #106): 0.005 secondi sono piu' di zero su qualunque file.
 """
 import pytest
 
@@ -40,8 +41,12 @@ def fuori(text):
 
 @pytest.mark.parametrize("chiave, valore, rosso", [
     ("loop_dur", 0.003, False),       # il falso rosso della issue
-    ("loop_dur", 0, False),           # largo come il runtime: il minimo vero
-                                      # dipende dal file
+    ("loop_dur", 0, True),            # sotto il minimo su qualunque file
+    ("loop_dur", 0.0, True),
+    ("loop_dur", 1, False),
+    ("loop_start", 0, False),         # qui il minimo e' 0, ed e' ammesso
+    ("loop_end", 0, False),
+    ("start", 0, False),
     ("loop_dur", -0.1, True),
     ("loop_dur", 1.2, True),
     ("loop_start", -0.1, True),
@@ -73,9 +78,24 @@ def test_il_messaggio_parla_di_frazioni():
     assert EI.NORMALIZED_POSITION_UNIT in d.message
 
 
+def test_il_messaggio_dice_che_lo_zero_e_escluso():
+    """``[0, 1]`` direbbe che zero e' dentro."""
+    (d,) = fuori(asse("loop_dur", 0))
+    assert "(0, 1]" in d.message
+    (d,) = fuori(asse("loop_start", -0.1))
+    assert "[0, 1]" in d.message
+
+
+def test_lo_zero_in_secondi_resta_sotto_il_minimo_noto():
+    (d,) = fuori(asse("loop_dur", 0, "seconds"))
+    assert "[0.005, " in d.message
+
+
 def test_vale_dentro_un_envelope():
     text = base("loop_unit: normalized, loop_dur: [[0, 0.003], [1, 0.4]]")
     assert not fuori(text)
+    text = base("loop_unit: normalized, loop_dur: [[0, 0], [1, 0.4]]")
+    assert len(fuori(text)) == 1
     text = base("loop_unit: normalized, loop_end: [[0, 0.5], [1, 1.4]]")
     assert len(fuori(text)) == 1
     text = base("loop_unit: normalized, loop_dur: [[[0, 0.003], [1, 2]], linear]")
@@ -122,7 +142,7 @@ def test_l_hover_dice_i_bounds_in_frazioni():
     riga = next(i for i, r in enumerate(text.splitlines()) if "loop_dur" in r)
     v = hover.hover(doc, model.build(doc), riga,
                     text.splitlines()[riga].index("loop_dur") + 2).contents.value
-    assert "[0, 1]" in v and EI.NORMALIZED_POSITION_UNIT in v
+    assert "(0, 1]" in v and EI.NORMALIZED_POSITION_UNIT in v
     assert "0.005" not in v
 
 
