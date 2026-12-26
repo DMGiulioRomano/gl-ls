@@ -20,6 +20,7 @@ from lsprotocol import types
 from . import engine_info as EI
 from .convert import as_num as _num
 from . import codes, engine_expr as EX, exprlang, for_each as FE, schema
+from .exprlang import sorted_keys
 from .merged import (
     DYNAMIC,
     StreamView,
@@ -61,7 +62,7 @@ def _rng(span: Span) -> types.Range:
 
 
 def _range_for(doc: Document, path: KeyPath, prefer_value: bool = False) -> types.Range:
-    e = doc.entry(path)
+    e = doc.entry(doc.written_path(path))
     if e is None:
         return types.Range(start=types.Position(0, 0), end=types.Position(0, 1))
     if prefer_value or e.key_span is None:
@@ -69,9 +70,28 @@ def _range_for(doc: Document, path: KeyPath, prefer_value: bool = False) -> type
     return _rng(e.key_span)
 
 
-def _suggest(name: str, options: Sequence[str]) -> Optional[str]:
-    close = difflib.get_close_matches(name, options, n=1, cutoff=0.6)
+def _suggest(name: Any, options: Sequence[Any]) -> Optional[str]:
+    """Il nome piu' vicino, fra quelli scritti come testo: un nome che YAML ha
+    letto come numero, booleano, null o data non e' il refuso di un altro."""
+    if not isinstance(name, str):
+        return None
+    close = difflib.get_close_matches(
+        name, [o for o in options if isinstance(o, str)], n=1, cutoff=0.6)
     return close[0] if close else None
+
+
+def _written_fix(doc: Document, data: Optional[dict]) -> Optional[dict]:
+    """``data`` coi path del quick fix scritti come nel testo.
+
+    ``actions.py`` li cerca fra le posizioni, che tengono il testo delle
+    chiavi; e ``data`` viaggia in JSON, dove una chiave ``date`` non passa e si
+    porta via tutta la pubblicazione."""
+    fix = data.get("fix") if data else None
+    if not isinstance(fix, dict):
+        return data
+    paths = {k: list(doc.written_path(tuple(fix[k])))
+             for k in ("path", "sweep") if k in fix}
+    return {**data, "fix": {**fix, **paths}} if paths else data
 
 
 class Bag:
@@ -97,7 +117,7 @@ class Bag:
                 severity=severity,
                 source=SOURCE,
                 code=code or None,
-                data=data,
+                data=_written_fix(self.doc, data),
             )
         )
 
@@ -295,7 +315,7 @@ class _Units:
 
 def _units_of(doc: Document, m: StudyModel, bpath: KeyPath) -> _Units:
     """Le unita' in vigore nel blocco ``bpath`` (``base`` o ``streams.*.base``)."""
-    stream = str(bpath[1]) if bpath[:1] == ("streams",) else None
+    stream = bpath[1] if bpath[:1] == ("streams",) else None
     return _Units(_grain_unit(doc, bpath), _range_relative(doc, bpath),
                   m.declared_loop_unit(stream))
 
@@ -544,8 +564,18 @@ def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
         if "path" not in cfg:
             # path derivato dalla chiave (issue granstudies #32): la chiave
             # stessa, anche dotted, e' il path engine — va validata come tale
-            if (not _registry_spelling(bag, apath, name, f"Asse '{name}': ",
-                                       "rename")
+            if not isinstance(name, str):
+                # Il runtime legge il nome come path engine e si ferma prima di
+                # poterlo giudicare: qui e' un errore, non un avviso
+                scritto = doc.written_path(apath)[-1]
+                bag.add(apath,
+                        f"Asse '{scritto}': senza 'path' la chiave e' il path "
+                        "engine, ma questo nome non e' una stringa (YAML l'ha "
+                        f"letto come {type(name).__name__}). Scrivilo fra "
+                        "virgolette, o dichiara 'path:' se e' un alias.",
+                        code="unknown-path")
+            elif (not _registry_spelling(bag, apath, name, f"Asse '{name}': ",
+                                         "rename")
                     and name not in EI.PARAMS
                     and name != "pitch" and not name.startswith("pitch.")):
                 sug = _suggest(name, EI.AXIS_PATHS)
@@ -909,7 +939,7 @@ def _check_band(bag: Bag, doc: Document, path: KeyPath, cfg: Dict[str, Any],
             extra = set(drift) - {"step", "seed"}
             if extra:
                 bag.add(locate("drift"),
-                        f"{label}: drift, chiavi non ammesse {sorted(extra)} "
+                        f"{label}: drift, chiavi non ammesse {sorted_keys(extra)} "
                         "(solo step/seed).",
                         code="drift-keys")
             st = _num(drift.get("step"))
@@ -1115,7 +1145,7 @@ def _check_ramp(bag: Bag, path: KeyPath, r: Any, label: str,
         return
     extra = set(r) - {"start", "stop", "step"}
     if extra:
-        bag.add(path, f"{label}: ramp, chiavi non ammesse {sorted(extra)}.",
+        bag.add(path, f"{label}: ramp, chiavi non ammesse {sorted_keys(extra)}.",
                 code="ramp-keys")
     if "start" not in r:
         bag.add(path, f"{label}: ramp senza 'start'.", code="ramp-start")
@@ -1181,11 +1211,11 @@ def _check_sweep(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath) -> None
             seen: set = set()
             for j, ax in enumerate(ordering):
                 if names and ax not in names:
-                    sug = _suggest(str(ax), sorted(names))
+                    sug = _suggest(str(ax), sorted_keys(names))
                     extra = f" Forse '{sug}'?" if sug else ""
                     bag.add(spath + ("orderings", i, j),
                             f"orderings: asse sconosciuto '{ax}' (dichiarati: "
-                            f"{sorted(names)}).{extra}",
+                            f"{sorted_keys(names)}).{extra}",
                             code="unknown-axis", prefer_value=True,
                             data={"fix": {"kind": "rename-value", "new": sug}} if sug else None)
                 if ax in seen:
@@ -1302,11 +1332,11 @@ def _check_stack(bag: Bag, doc: Document, m: StudyModel, prefix: KeyPath) -> Non
             continue
         epath = spath + (name,)
         if not prefix and axis_names and name not in axis_names:
-            sug = _suggest(name, sorted(axis_names))
+            sug = _suggest(name, sorted_keys(axis_names))
             extra = f" Forse '{sug}'?" if sug else ""
             bag.add(epath,
                     f"stack: asse sconosciuto '{name}' (dichiarati in 'axes:': "
-                    f"{sorted(axis_names)}).{extra}",
+                    f"{sorted_keys(axis_names)}).{extra}",
                     code="unknown-axis",
                     data={"fix": {"kind": "rename", "new": sug}} if sug else None)
         if isinstance(cfg, dict) and ("rand" in cfg or "cps" in cfg):
@@ -1326,7 +1356,7 @@ def _check_stack(bag: Bag, doc: Document, m: StudyModel, prefix: KeyPath) -> Non
         extra = set(cfg) - _WALK_ALLOWED
         if extra:
             bag.add(epath,
-                    f"stack: asse '{name}', chiavi non ammesse {sorted(extra)} "
+                    f"stack: asse '{name}', chiavi non ammesse {sorted_keys(extra)} "
                     "(solo base/range/seed/unit/distribution/drift). 'curve' va "
                     "dentro l'Env di base/range.",
                     code="walk-keys")
@@ -1350,7 +1380,7 @@ def _check_walk_runaway(bag: Bag, doc: Document, m: StudyModel,
     from . import convert
 
     in_stream = epath[:1] == ("streams",)
-    duration = m.duration_for(str(epath[1]) if in_stream else None)
+    duration = m.duration_for(epath[1] if in_stream else None)
     if duration is None or duration <= 0:
         return
     walk = m.walk_for(name) if not in_stream else None
@@ -1425,7 +1455,8 @@ def _check_versions(bag: Bag, doc: Document, m: StudyModel) -> None:
         if form == "mixed":
             bag.add(vpath + (name,),
                     f"versions: asse '{name}' misto — manopole a sequenza "
-                    f"{sorted(seq)} accanto a stati/bundle {sorted(bundle)}. Un "
+                    f"{sorted_keys(seq)} accanto a stati/bundle "
+                    f"{sorted_keys(bundle)}. Un "
                     "asse e' o co-variante (Forma 1: dict di sequenze "
                     "values/ramp/banda/lista) o a stati (Forma 2: dict di bundle), "
                     "non entrambi.",
@@ -1666,7 +1697,7 @@ def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
 
 def _report_strategy_count(bag: Bag, spath: KeyPath, oe, markers: List[str]) -> None:
     if markers:
-        srcs = ", ".join(oe.marker_keys.get(mk, oe.whole_key or oe.path)
+        srcs = ", ".join(str(oe.marker_keys.get(mk, oe.whole_key or oe.path))
                          for mk in markers)
         bag.add(_over_entry_kp(spath, oe),
                 f"spread.over['{oe.path}']: piu' strategy sullo stesso path "
@@ -1945,7 +1976,7 @@ def _check_let_band(bag: Bag, kp: KeyPath, var: str, node: Dict[str, Any],
     if extra:
         bag.add(kp,
                 f"spread.over['{path}'] expr, 'let.{var}': chiavi non ammesse "
-                f"{sorted(extra)} (solo {sorted(_LET_BAND_KEYS)}).",
+                f"{sorted_keys(extra)} (solo {sorted(_LET_BAND_KEYS)}).",
                 code="expr-let-band")
 
 
@@ -4068,7 +4099,7 @@ def _corredo_problema(nome: str, spec: Dict[str, Any]) -> Optional[str]:
     fuori sono le stesse che in ``spread.over`` lo ereditano; nel corredo non
     c'e' nessun fuori.
     """
-    extra = sorted(set(spec) - _CORREDO_KEYS)
+    extra = sorted_keys(set(spec) - _CORREDO_KEYS)
     if extra:
         return (f"corredo '{nome}': chiavi non ammesse {extra} "
                 f"(solo {sorted(_CORREDO_KEYS)}).")
