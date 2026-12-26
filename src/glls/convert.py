@@ -11,6 +11,7 @@ Tutto deterministico e senza dipendenze: unit-testabile in isolamento.
 """
 from __future__ import annotations
 
+import math
 from typing import Any, List, Optional, Sequence, Tuple
 
 
@@ -58,8 +59,14 @@ def _is_num(v: Any) -> bool:
 
 
 def as_num(v: Any) -> Optional[float]:
-    """Il valore come float, o None se non e' un numero (bool escluso)."""
-    return float(v) if _is_num(v) else None
+    """Il valore come float, o None se non e' un numero (bool escluso). Un
+    intero che in un float non ci sta diventa un infinito del suo segno."""
+    if not _is_num(v):
+        return None
+    try:
+        return float(v)
+    except OverflowError:
+        return math.inf if v > 0 else -math.inf
 
 
 def env_points(form: Any) -> Optional[List[Tuple[float, float]]]:

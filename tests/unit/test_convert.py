@@ -2,6 +2,7 @@
 import pytest
 
 from glls.convert import (
+    as_num,
     ConversionError,
     convert_band,
     env_eval,
@@ -124,3 +125,8 @@ def test_expr_pow_normal_ok():
     from glls import exprlang
 
     assert exprlang.eval_expr("2**10", {}) == 1024
+
+
+def test_un_intero_che_non_sta_in_un_float_non_ferma_la_diagnostica():
+    assert as_num(10 ** 400) == float("inf")
+    assert as_num(-10 ** 400) == float("-inf")
