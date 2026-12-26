@@ -168,7 +168,7 @@ PARAMS: Dict[str, ParamInfo] = {
 # La domanda di gl-ls #43 — «lo snapshot regge?» — non si risponde una volta:
 # si risponde ogni volta che l'engine si muove, e per rispondere serve sapere
 # *contro cosa* va confrontata ciascuna riga. Il primo giro l'aveva chiesto a
-# granstudies, che pero' indicizza dodici path su ventisette: nei quindici che
+# granstudies, che pero' non indicizza tutti i path di qui: in quelli che
 # restavano fuori sono rimasti per un giro quattro bounds sbagliati, tutti
 # nella direzione peggiore (l'editor muto su cio' che il parser rifiuta).
 #
@@ -257,9 +257,16 @@ NEEDS_BASELINE = frozenset(
 
 
 def bounds_for(path: str, range_unit: Optional[str] = None,
+               loop_unit: object = None,
                ) -> Optional[Tuple[Optional[float], Optional[float]]]:
-    """I bounds di un path engine; ``range_unit`` come in ``info_for``."""
-    info = info_for(path, range_unit=range_unit)
+    """I bounds di un path engine; ``range_unit`` e ``loop_unit`` come in
+    ``info_for``. Sotto una ``loop_unit`` fuori vocabolario una posizione non ha
+    bounds da confrontare: la chiave la rifiuta l'engine, e leggere il numero in
+    secondi sarebbe un'ipotesi."""
+    if (path in POSITION_PATHS and loop_unit is not None
+            and loop_unit not in LOOP_UNITS):
+        return None
+    info = info_for(path, loop_unit, range_unit)
     return (info.min, info.max) if info else None
 
 
@@ -421,15 +428,18 @@ POSITION_PATHS = frozenset(f"pointer.{k}" for k in LOOP_UNIT_SCOPE)
 NORMALIZED_POSITION_UNIT = "frazione della durata del sample"
 
 
-def info_for(dotted: str, loop_unit: Optional[str] = None,
+def info_for(dotted: str, loop_unit: object = None,
              range_unit: Optional[str] = None) -> Optional[ParamInfo]:
     """La riga di ``PARAMS`` letta con le unita' in vigore.
 
     Lo snapshot dichiara le posizioni in secondi, che e' il default: con
     ``loop_unit: normalized`` lo stesso numero e' una frazione del sample, e
     un hover che dicesse «s» su ``loop_end: 0.36`` affermerebbe il falso.
-    Li' solo l'unita' cambia: i bounds restano quelli dichiarati, il massimo
-    dinamico (la durata del sample) non si confronta comunque.
+    Cambiano anche i bounds (gl-ls #54, granstudies
+    ``bounds._sample_fraction_bounds``): il tetto e' la fine del file, che in
+    frazioni e' 1 qualunque sia la durata; il minimo resta 0, e per ``loop_dur``
+    lo **diventa**, perche' i suoi 0.005 secondi in frazioni dipendono dal file.
+    ``pointer.start`` non ha tetto: oltre la fine l'engine rientra col modulo.
 
     ``range_unit`` e' la grafia della ``<param>_range_unit`` che governa la
     banda ``dotted`` (``RANGE_UNIT_PATHS``). Sotto ``relative`` cambiano
@@ -443,7 +453,8 @@ def info_for(dotted: str, loop_unit: Optional[str] = None,
         return replace(info, min=lo, max=hi, unit=RELATIVE_RANGE_UNIT)
     if dotted not in POSITION_PATHS or loop_unit != "normalized":
         return info
-    return replace(info, unit=NORMALIZED_POSITION_UNIT)
+    return replace(info, min=0, max=None if dotted == "pointer.start" else 1,
+                   unit=NORMALIZED_POSITION_UNIT)
 
 # ---------------------------------------------------------------------------
 # L'unita' della banda: ``<param>_range_unit`` (PGE #267).
@@ -502,6 +513,84 @@ READ_DIRECTION_VALUES = (-1.0, 1.0)
 # L'unica interpolazione ammessa, e quella imposta dalla chiave
 # (``REQUIRED_INTERP``): il verso ha due stati, non una rampa fra i due.
 READ_DIRECTION_INTERP = "step"
+
+# ---------------------------------------------------------------------------
+# Path il cui dominio si enumera: un asse li' elenca i suoi valori con
+# ``values`` e salta dall'uno all'altro (``interpolation: step``). Il dominio e'
+# del path, quindi vale anche sotto un alias (``path: grain.envelope``).
+
+
+@dataclass(frozen=True)
+class EnumDomain:
+    """Il dominio enumerato di un path.
+
+    ``kind``: ``categorical`` (nomi, che nel tempo non si muovono) o
+    ``discrete`` (numeri di un insieme, che si muovono a gradini). ``cosa`` lo
+    nomina nei messaggi, ``membro`` ne nomina un elemento, ``perche_values`` e
+    ``perche_step`` dicono cosa succederebbe altrimenti."""
+
+    kind: str
+    values: Tuple
+    cosa: str
+    membro: str
+    perche_values: str
+    perche_step: str
+
+    def __contains__(self, v: object) -> bool:
+        """``True`` non e' ``1`` e ``"1"`` nemmeno: prima il tipo, poi il
+        confronto (che su una lista o un nodo-expr non sarebbe hashabile)."""
+        if self.kind == "categorical":
+            return isinstance(v, str) and v in self.values
+        return (isinstance(v, (int, float)) and not isinstance(v, bool)
+                and v in self.values)
+
+    def text(self) -> str:
+        return ", ".join(str(v) for v in self.values)
+
+
+_ENUMERATED = {
+    # ``categorical_domain`` di granstudies: ``WindowRegistry.all_names()``,
+    # cioe' il catalogo piu' l'alias ``triangle``. ``all`` no: in
+    # ``base.grain.envelope`` e' una parola dell'engine («tutte»), non il nome
+    # di una finestra.
+    "grain.envelope": EnumDomain(
+        kind="categorical",
+        values=tuple(sorted(w for w in WINDOWS if w != "all")),
+        cosa="un asse categoriale",
+        membro="un nome di finestra",
+        perche_values="'ramp' e la banda producono numeri, non nomi",
+        perche_step="fra due nomi non c'e' rampa da percorrere",
+    ),
+    # ``discrete_domain``: i bounds (-1, 1) del registry sono l'inviluppo
+    # dell'insieme, non il dominio, e ammettono 0 e 0.3
+    "grain.read_direction": EnumDomain(
+        kind="discrete",
+        values=tuple(int(v) for v in READ_DIRECTION_VALUES),
+        cosa="un asse a dominio discreto",
+        membro="un elemento dell'insieme",
+        perche_values="'ramp' e la banda passano per valori intermedi, che "
+                      "l'engine rifiuta invece di arrotondare",
+        perche_step="una rampa passerebbe per valori che l'insieme non ha, e "
+                    "l'engine accetta solo 'step'",
+    ),
+}
+
+
+def enumerated_domain(path: object) -> Optional[EnumDomain]:
+    """Il dominio enumerato di un path engine, o None se e' un intervallo."""
+    return _ENUMERATED.get(path) if isinstance(path, str) else None
+
+
+def categorical_domain(path: object) -> Optional[Tuple]:
+    """I nomi ammessi per un path categoriale, o None se il path non lo e'."""
+    dom = enumerated_domain(path)
+    return dom.values if dom and dom.kind == "categorical" else None
+
+
+def discrete_domain(path: object) -> Optional[Tuple]:
+    """I numeri ammessi per un path a dominio discreto, o None."""
+    dom = enumerated_domain(path)
+    return dom.values if dom and dom.kind == "discrete" else None
 
 # ---------------------------------------------------------------------------
 # ``deviation_probability``: le chiavi della forma per-parametro.

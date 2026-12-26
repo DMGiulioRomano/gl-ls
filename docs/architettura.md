@@ -49,8 +49,9 @@ Tre strati, tutti puri e testabili senza LSP:
   (`test_snapshot_granstudies.py`) che confronta path e bounds col runtime
   quando e' importabile e in CI si salta.
 - **La verifica dev'essere totale, o guarda dove il drift non c'e'**. Il primo
-  giro chiedeva a granstudies, che pero' indicizza dodici dei ventisette path
-  dello snapshot: i quindici fuori non erano confrontati con niente, e li' sono
+  giro chiedeva a granstudies, che pero' non indicizza tutti i path dello
+  snapshot (l'elenco di quelli fuori lo tiene il test, `FUORI_DAL_RUNTIME`):
+  quelli non erano confrontati con niente, e li' sono
   rimasti per un giro quattro bounds sbagliati. Erano le chiavi `_range` — la
   banda della randomizzazione per grano — prese dai bounds del *valore* invece
   che da quelli della banda: `min_range`/`max_range` sono altri numeri e molto
@@ -151,8 +152,8 @@ Tre strati, tutti puri e testabili senza LSP:
     posizione non eredita un rilievo che non gli appartiene;
   - `grain.read_direction` ha un **dominio**, l'insieme `{-1, +1}`, non un
     intervallo. I bounds `[-1, 1]` restano nel registro di `engine_info` —
-    li' li leggono assi e `spread.over` — ma il controllo del blocco engine li
-    salta: il generico tacerebbe su `0` e su `0.3`, che i bounds ammettono, e
+    li' li legge `spread.over` — ma il blocco engine e gli assi (gl-ls #58) li
+    saltano: il generico tacerebbe su `0` e su `0.3`, che i bounds ammettono, e
     parlerebbe una seconda volta su `5`, dove la regola del dominio ha gia'
     detto la cosa piu' precisa;
   - `deviation_probability` accetta corpi che il runtime costruisce e corpi che
@@ -181,16 +182,53 @@ Tre strati, tutti puri e testabili senza LSP:
     percorrono il documento intero (nodi-expr, posizioni puntate del rilievo
     su `loop_unit`). Il magazzino e' fatto per essere riusato via alias: cio'
     che l'alias porta in `axes:` si valida li', dove e' letto;
-  - le chiavi di **`for_each:`** sono path, non nomi: si validano con la stessa
-    macchina delle chiavi puntate degli override (`_unknown_segment`, il
-    contesto della forma annidata segmento per segmento, col confine dei nomi
-    d'asse dotted), a partire dal `root` invece che da una entry di
-    `streams:`. Lo schema conosce anche chiavi che il documento non accetta
-    piu' (`duration` top-level, `dephase`) per poterle spiegare, quindi un path
-    che ci arriva regge segmento per segmento e va fermato a parte. La
-    riservata `coppia` no: i suoi stati sono patch sul documento, e la forma di
-    una patch e' del runtime — un vocabolario indovinato qui sarebbe
-    esattamente il falso positivo da cui si partiva.
+  - **`for_each:`** ha chiavi che lo schema non puo' giudicare da solo, e una
+    regola propria: la decisione qui sotto.
+- **La forma di un asse di `for_each:` la dice il valore, e un path si segue sul
+  documento** (gl-ls #57). Il primo giro aveva modellato il blocco dal testo di
+  una issue, con `coppia` come nome riservato: nel runtime nessun nome lo e', e
+  ogni asse a stati chiamato in un altro modo era un falso rosso. Ora
+  `for_each.py` replica le due cose che contano. La prima e' il discriminatore:
+  lista o generatore = manopola singola, la chiave e' un path; dict = stati
+  nominati, la chiave e' libera e i path sono dentro gli stati. La seconda e'
+  `assign`, cioe' `_set_path`: a ogni livello vale la chiave che il documento ha
+  davvero, creare una foglia e' lecito, creare una sezione no. Lo schema da solo
+  sbaglierebbe in tutti e due i versi: conosce `stack.seed` anche dove manca lo
+  `stack:`, e non conosce i nomi liberi. Parla quindi dopo, e solo della foglia
+  che la patch crea: li' il runtime lascia passare qualunque nome, e un refuso
+  non muove niente. E' un **warning**; cio' che il runtime rifiuta e' un errore.
+  Le chiavi che il documento non accetta piu' (`duration` top-level, `dephase`)
+  lo schema le conosce per poterle spiegare, e si fermano a parte. Ogni stato si
+  prova da solo su una copia del documento: due assi che si toccano sono gia' un
+  errore, quindi nessuno puo' preparare la sezione che serve a un altro.
+- **Un dominio enumerato e' del path, e si legge sul documento fuso** (gl-ls
+  #56, #50, #58). Un asse su `grain.envelope` elenca nomi: gli slot strutturali e
+  i bounds, scritti per i numeri, li' erano falsi rossi. Uno su
+  `grain.read_direction` elenca numeri di un insieme, e i bounds tacevano su `0`.
+  E' lo stesso concetto — i valori si enumerano e si salta dall'uno all'altro — e
+  cambia solo il tipo degli elementi e se l'asse si puo' muovere (`kind`). `engine_info` tiene il
+  dominio (`enumerated_domain`), con le ragioni che entrano nei messaggi; il
+  catalogo e' quello di `WindowRegistry` — verificato nome per nome da
+  `test_snapshot_granstudies.py`, non importato — e non ha `all`, che in
+  `base.grain.envelope` e' una parola dell'engine e non una finestra. Le regole
+  incrociano blocchi diversi (`axes`, `sweep`, `stack`) e un override puo'
+  risolverle o violarle, percio' `_check_enumerated_axes` non guarda il
+  documento base ma quello **fuso** per stream, come il runtime. Lo ricostruisce
+  `merged.py`, che di ogni chiave ricorda chi l'ha scritta: il rilievo cade su
+  una riga vera, e un difetto del documento si dice una volta sola. Le due
+  guardie sul movimento (`axis-not-moved`, `axis-one-per-stream`) nel runtime
+  sono errori della generazione, non del parse: qui sono errori anche loro,
+  perche' il comando fallisce comunque.
+- **Sotto `loop_unit: normalized` cambiano i bounds, non solo l'unita'** (gl-ls
+  #54). I 0.005 secondi di `loop_dur` confrontati con una frazione rifiutavano
+  `0.003`, che su un file di 10 s sono 30 ms. La prima lettura era che senza la
+  durata del file non si potesse confrontare niente; il runtime ha trovato due
+  cose che dalla durata non dipendono, e qui si rispecchiano: il tetto e' la fine
+  del file, cioe' **1**, e il segno non cambia, cioe' il minimo e' **0** — anche
+  per `loop_dur`, dove e' piu' largo del vero. Il dominio si sostituisce in
+  `info_for`, come per le bande `relative`, quindi hover e diagnostica dicono la
+  stessa cosa. `pointer.start` ha solo il minimo: oltre la fine l'engine rientra
+  col modulo. Una `loop_unit` fuori vocabolario non confronta nulla.
 - **Una posizione normalizzata si legge sulla durata del sample** (gl-ls #48).
   Sotto `loop_unit: normalized` `start`/`loop_*` sono frazioni della durata del
   *sample* — non della `duration` dello stream, che e' il riferimento
@@ -201,8 +239,8 @@ Tre strati, tutti puri e testabili senza LSP:
   la durata dall'header del file (`audioinfo`: RIFF/RF64, AIFF/AIFC, FLAC, solo
   stdlib — `wave` rifiuta i WAV float, `aifc` non c'e' piu' da Python 3.13, e
   `soundfile` costerebbe la scelta standalone). Sample e `loop_unit` si
-  risolvono per stream come la durata (override > `base:`), e una patch di
-  `coppia` vale per i valori scritti accanto; se il documento riscrive
+  risolvono per stream come la durata (override > `base:`), e uno stato di
+  `for_each:` vale per i valori scritti accanto; se il documento riscrive
   `base.sample` anche altrove (for_each, spread, versions) il sample di una
   lettura e' uno dei possibili, e l'etichetta lo nomina invece di tacerlo.
   Senza file (buffer non salvato, sample assente) nessun numero: meglio
@@ -235,7 +273,10 @@ Tre strati, tutti puri e testabili senza LSP:
 - Il riscala della duration tocca gli envelope in forma lista e dict
   (`points`, con `time_mode` locale rispettato) e l'`end_time` dei compatti;
   non i `values` di spread (semantica ambigua).
-- I bounds dinamici dell'engine (`loop_* <= sample_dur`) non sono verificati.
+- I bounds dinamici dell'engine (`loop_* <= sample_dur`) non sono verificati
+  **in secondi**. Sotto `loop_unit: normalized` si': vedi la decisione sopra.
+  Resta fuori `loop_dur: 0`, che il motore rifiuta su qualunque file e
+  granstudies lascia passare.
   La durata del sample gl-ls ora la sa leggere (la usa l'inlay delle posizioni
   normalizzate), ma la diagnostica guarda il documento e basta: una regola che
   dipende da un file che cambia senza che il documento cambi darebbe errori
@@ -254,6 +295,9 @@ Tre strati, tutti puri e testabili senza LSP:
   `StreamContext`, non parametri del registry). Il minimo a 0 e' strutturale —
   una posizione in un file non e' negativa, la timeline comincia a zero — ed e'
   l'unico posto dove gl-ls e' piu' stretto del runtime.
+- La `loop_unit` che si legge per i valori di un asse e' quella di ogni stream;
+  `grain.duration_unit` e `grain.duration_range_unit` restano invece quelle del
+  documento.
 - Un `loop_unit` scritto per **path puntato** (`base.pointer.loop_unit` in
   `spread.over`/`versions:`) non viene visto dal rilievo sulla migrazione, che
   quindi darebbe un falso positivo. E' il limite del gemello runtime, accettato
@@ -270,10 +314,21 @@ Tre strati, tutti puri e testabili senza LSP:
   con lista di punti e stringa per il gruppo — e una forma che non ricade in
   nessuno dei due passa senza diagnostica invece di essere indovinata.
 
-- Il contenuto degli stati di `coppia` (`for_each:`) non si valida: sono patch
-  sul documento e la loro forma e' del runtime. Dei valori degli assi esterni
-  si confrontano coi bounds solo i numeri nudi di una lista (o di `values:`);
-  le altre forme passano senza giudizio.
+- Il documento **patchato** da una combinazione di `for_each:` non si valida per
+  intero. Una patch assegna la chiave che nomina, e un documento sano puo'
+  diventare rotto: il caso piu' probabile, `axes.x.values` su un asse che ha gia'
+  un altro generatore, ha la sua regola (`for-each-generator`) quando lo produce
+  uno stato da solo; se lo producono due assi insieme passa muto. Passano muti
+  anche i **valori** dentro gli stati (di uno stato si seguono i path), i valori
+  di `ramp` e banda, e un errore che nasce solo dalla patch, come una
+  `duration` negativa. Dei valori di una manopola si confrontano coi bounds solo
+  i numeri nudi di una lista o di `values:`.
+
+- Le altre regole degli assi guardano il documento base: due generatori scritti
+  nello stesso override, o un `orders` che diventa ridondante solo dopo il merge,
+  passano muti. `merged.py` ha quello che serve per portarcele. Di un valore che
+  viene da `spread.over` si sa che c'e', non quanto vale: li' un asse enumerato
+  tace.
 
 ## Estendere
 

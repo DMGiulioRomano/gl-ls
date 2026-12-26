@@ -21,7 +21,9 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 - bounds engine su `baseline`, `values` e sugli envelope di `base.*`
   (density da 0.01 in su, volume [-120, 24], ...), compreso il floor di
   `grain.duration` a **1 campione** (`1/output_sr`), quello dell'engine —
-  granulation-studies non ne impone piu' uno suo (gl-ls #47);
+  granulation-studies non ne impone piu' uno suo (gl-ls #47). Le posizioni nel
+  sample si confrontano nell'unita' in vigore: sotto `loop_unit: normalized`
+  `loop_*` stanno in [0, 1], frazioni del file, e non nei minimi in secondi;
 - **grafie di registry** scambiate per chiavi YAML (`num_voices` invece di
   `voices.num_voices`, `pointer.deviation` invece di `pointer.offset_range`):
   l'unico errore di questa famiglia che a runtime resta muto — l'override
@@ -29,6 +31,16 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 - **slot strutturali**: `baseline` e gli elementi di `values` vogliono numeri —
   un nodo-expr, una stringa o una lista li' e' errore (a differenza di
   `base`/`range` di una banda, che sono Env e un `expr:` lo accettano);
+- **assi categoriali** (`grain.envelope`, anche sotto un alias): i valori sono
+  nomi di finestra del catalogo (`all` no: li' si nominano una per una, con
+  quick fix sul refuso), si elencano con `values` e vogliono
+  `interpolation: step`, scritta o ereditata. Un nome non si muove nel tempo:
+  e' errore l'asse mosso sotto `sweep.mode: envelope`/`both`, e piu' di un nome
+  per stream in `stack`. Tutto letto sul documento fuso di ogni stream;
+- **assi a dominio discreto** (`grain.read_direction`): i valori sono `-1` e `1`
+  e nient'altro — `0` e `0.3` stanno nei bounds ma non nell'insieme — con le
+  stesse due regole dei categoriali, `values` e `step`. Un verso pero' si muove,
+  sia in `sweep.mode: envelope` sia in `stack`;
 - unit della camminata (`hz | s | bpm`), chiavi non ammesse nel walk,
   migrazione dei wrapper deprecati `rand:`/`cps:` (con quick fix);
 - coerenza dei conteggi in `spread` (n dichiarato vs posseduti); con **`n` come
@@ -58,13 +70,16 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   di `DISCONTINUITY_OFFSET` in silenzio e gl-ls avvisa;
 - **`versions:` ad assi ortogonali**: discriminatore Forma 1 (manopole
   co-varianti) / Forma 2 (stati nominati) e segnalazione degli assi misti;
-- **`for_each:`** (una cartella per combinazione, label `k=v__k=v`): `coppia`
-  e' riservata — i suoi stati sono patch sul documento — e ogni altra chiave e'
-  un **path puntato dentro il documento**, validato segmento per segmento come
-  la forma annidata (`base.pich.range` -> «forse `base.pitch.range`?», un
-  `distribution` senza `base.` -> «forse `base.distribution`?», un path verso
-  una chiave vietata come `duration` top-level); i valori numerici di un
-  parametro engine si confrontano coi suoi bounds;
+- **`for_each:`** (una cartella per combinazione, label `k=v__k=v`): la forma
+  di un asse la dice il valore, nessun nome e' riservato. Una lista o un
+  generatore e' una **manopola singola**, e la chiave e' un path puntato dentro
+  il documento; un dict e' un asse a **stati nominati**, col nome libero e i
+  path dentro gli stati. I path si seguono sul documento vero (`base.pich.range`
+  -> «forse `base.pitch.range`?», `stack.seed` senza un blocco `stack:`, un
+  `distribution` senza `base.`), nelle chiavi e negli stati; valori non scalari,
+  stati chiamati `values`/`ramp`/`base`, etichette gemelle e assi che toccano lo
+  stesso path sono errore; i valori numerici di una manopola su un parametro
+  engine si confrontano coi suoi bounds;
 - **chiavi private al root** (`_assi:`, prefisso `_`): i magazzini di valori
   riusati via alias YAML non si validano, ne' loro ne' il sottoalbero — cio'
   che l'alias porta altrove si valida dove e' letto;
@@ -115,14 +130,16 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 **Completamento contestuale** — chiavi per contesto (root, asse, sweep, stack,
 walk, spread, superficie engine dentro `base:`), valori enum (finestre,
 interpolation, unit, mode...), nomi d'asse dentro `stack:` e `orderings`,
-path engine per `path:`, path puntati per `spread.over`, file audio per
+path engine per `path:`, i valori ammessi in `values`/`baseline` di un asse a
+dominio enumerato (finestre, verso), path puntati per `spread.over`, file audio per
 `sample:`, snippet (nuovo asse, camminata, entry-spread, manopola a cicli).
 Funziona anche a documento sintatticamente rotto (inferenza dall'indentazione).
 
 **Hover** — documentazione di ogni chiave del DSL; bounds/default/unita' dei
 parametri engine; **zona percettiva della density** (ritmo / flutter / banda
 audio, dal continuum di Truax); conversioni hz/s/bpm sui valori della
-camminata; riepilogo dell'asse (generatore, n, strategy-X, unit risolta);
+camminata; riepilogo dell'asse (generatore, n, strategy-X, unit risolta, e il
+dominio quando si enumera);
 legenda dei posizionali di una manopola in forma compatta a cicli.
 
 **Ricalcoli (code action)** — il cuore:
@@ -141,7 +158,7 @@ legenda dei posizionali di una manopola in forma compatta a cicli.
   lei sola;
 - **converti `time_mode` absolute ↔ normalized** ricalcolando i tempi;
 - quick fix: rinomina chiave/valore, rimuovi generatore in piu', aggiungi
-  `n`/`baseline`/`base.duration`/`pointer.loop_unit`, **sposta la `duration:`
+  `n`/`baseline`/`base.duration`/`pointer.loop_unit`/`interpolation: step`, **sposta la `duration:`
   top-level** dove ora vive (`base.duration` o `versions.duration`),
   appiattisci `rand:`/`cps:`, `sweep.combine`.
 
@@ -186,6 +203,8 @@ src/glls/
 ├── yamlpos.py      # parse YAML posizionale tollerante (span, duplicati)
 ├── model.py        # modello semantico (assi, camminate, spread, unit)
 ├── schema.py       # schema dichiarativo del DSL (contesti, doc, enum)
+├── merged.py       # il documento fuso per stream, con la provenienza
+├── for_each.py     # forma degli assi esterni, path sul documento, etichette
 ├── engine_info.py  # superficie engine PGE (bounds, finestre, unita')
 ├── exprlang.py     # valutatore del nodo-expr (allineato a granstudies)
 ├── convert.py      # conversioni hz/s/bpm e riscala tempi (pure, testate)

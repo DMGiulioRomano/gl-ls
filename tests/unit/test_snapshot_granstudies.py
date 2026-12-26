@@ -17,9 +17,9 @@ il floor e' tornato il campione dell'engine.
 Il confronto utile e' con **granstudies**, che di questi `study.yml` e' il
 runtime.
 
-Con un'aggiunta, imparata dal giro dopo: granstudies indicizza **dodici** dei
-ventisette path dello snapshot, e i quindici che restano fuori non erano
-verificati da niente. Li' si erano fermati quattro bounds sbagliati — le
+Con un'aggiunta, imparata dal giro dopo: granstudies **non indicizza tutti** i
+path dello snapshot (``FUORI_DAL_RUNTIME``), e quelli che restano fuori non
+erano verificati da niente. Li' si erano fermati quattro bounds sbagliati — le
 chiavi ``_range``, confrontate coi bounds del *valore* invece che con quelli
 della *banda* — tutti nella direzione peggiore: piu' larghi del vero, quindi
 l'editor taceva su cio' che il parser dell'engine rifiuta con
@@ -85,6 +85,22 @@ def test_ogni_path_del_runtime_e_noto_a_gl_ls():
         "path noti al runtime e assenti da engine_info.PARAMS: "
         f"{sorted(ignoti)} (tradotti: {sorted(_tradotto(p) for p in ignoti)})"
     )
+
+
+#: I path dello snapshot che granstudies non indicizza: le bande, che in un asse
+#: non si scrivono da sole, ``pointer.start`` e i campi di ``StreamContext``.
+FUORI_DAL_RUNTIME = {
+    "duration", "grain.duration_range", "onset", "pan_range",
+    "pointer.offset_range", "pointer.start", "volume_range",
+}
+
+
+@needs_runtime
+def test_i_path_fuori_dal_runtime_sono_questi():
+    """Un conteggio scritto in un commento e' invecchiato due volte (erano 12,
+    poi 21): l'elenco lo tiene un test."""
+    noti = {_tradotto(p) for p in gs_bounds.known_paths()}
+    assert EI.known_paths() - noti == FUORI_DAL_RUNTIME
 
 
 @needs_runtime
@@ -165,11 +181,11 @@ def test_il_runtime_legge_ancora_il_valore_dove_la_chiave_e_una_banda():
 # ---------------------------------------------------------------------------
 # Lo snapshot contro l'engine, riga per riga, guidato da ``ORIGINS``.
 #
-# La meta' sopra chiede a granstudies, e granstudies risponde per dodici path.
+# La meta' sopra chiede a granstudies, e granstudies risponde per i path che indicizza.
 # Qui la domanda va all'engine che granstudies porta con se': lo stesso
 # runtime — il submodule sotto ``engine/``, col ``max_val`` di ``volume``
 # gia' alzato a ``VOLUME_MAX_DB`` — solo guardato un livello piu' sotto, dove
-# stanno anche i quindici path che granstudies non indicizza.
+# stanno anche i path di ``FUORI_DAL_RUNTIME``.
 
 
 def _engine():
@@ -260,7 +276,7 @@ def test_grain_duration_viene_tutto_dal_registry():
 
 @needs_runtime
 def test_i_bounds_di_ogni_path_sono_quelli_dell_engine():
-    """Tutte e ventisette le righe, non le dodici che granstudies indicizza.
+    """Tutte le righe, non solo quelle che granstudies indicizza.
 
     Il caso che questa verifica esiste per prendere e' la chiave ``_range``:
     ``volume_range`` non si confronta con ``min_val``/``max_val`` di
@@ -407,3 +423,27 @@ def test_gli_indirizzi_dell_engine_nei_commenti_esistono():
         if not _esiste(indirizzo, src)
     }
     assert not morti, f"indirizzi che l'engine non ha piu': {sorted(morti)}"
+
+
+# ---------------------------------------------------------------------------
+# I domini enumerati (gl-ls #56, #58)
+
+
+@needs_runtime
+def test_i_domini_categoriali_sono_quelli_del_runtime():
+    """Path per path, e nome per nome: ``categorical_domain`` di granstudies
+    chiede il catalogo a ``WindowRegistry``, che qui non si puo' importare."""
+    for path in sorted(set(gs_bounds.known_paths()) | EI.known_paths()):
+        loro = gs_bounds.categorical_domain(path)
+        nostro = EI.categorical_domain(path)
+        assert (nostro is None) == (loro is None), path
+        assert loro is None or set(nostro) == set(loro), path
+
+
+@needs_runtime
+def test_i_domini_discreti_sono_quelli_del_runtime():
+    for path in sorted(set(gs_bounds.known_paths()) | EI.known_paths()):
+        loro = gs_bounds.discrete_domain(path)
+        nostro = EI.discrete_domain(path)
+        assert (nostro is None) == (loro is None), path
+        assert loro is None or set(nostro) == set(loro), path

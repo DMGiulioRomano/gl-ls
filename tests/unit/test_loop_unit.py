@@ -44,7 +44,8 @@ def study(base_extra):
 
 def test_le_tre_unita_ammesse_passano():
     for unit in ("seconds", "absolute", "normalized"):
-        text = study(f"  pointer:\n    loop_start: 1\n    loop_end: 2\n"
+        # valori leciti in ogni unita': da frazioni, il file finisce a 1
+        text = study(f"  pointer:\n    loop_start: 0.1\n    loop_end: 0.2\n"
                      f"    loop_unit: {unit}\n")
         assert diags_of(text) == [], unit
 

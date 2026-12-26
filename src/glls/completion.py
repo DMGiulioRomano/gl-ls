@@ -16,6 +16,7 @@ from lsprotocol import types
 
 from . import engine_info as EI
 from . import schema, yamlpos
+from .merged import axis_slot
 from .model import StudyModel, build
 
 _KEY_RE = re.compile(r"^(\s*)(?:-\s+)?([^\s#][^:#]*?):(\s|$)")
@@ -144,9 +145,11 @@ def complete(
 ) -> List[types.CompletionItem]:
     path, mode, key, _prefix = infer_context(doc.text, line, character)
     if mode == "value" and key:
-        return _complete_value(doc, m, path, key, file_dir)
+        return (_enumerated_items(doc, m, path + (key,), line)
+                or _complete_value(doc, m, path, key, file_dir))
     if mode == "item":
-        return _complete_item(m, path)
+        return (_enumerated_items(doc, m, path, line)
+                or _complete_item(m, path))
     return _complete_key(doc, m, path, line)
 
 
@@ -217,10 +220,26 @@ def _complete_key(doc: yamlpos.Document, m: StudyModel,
             if label not in present:
                 items.append(_item(label, doc_md, types.CompletionItemKind.Reference,
                                    snippet=snip, sort="3"))
+    elif ctx == "for_each_state":
+        for dotted in _over_paths(m) + [f"axes.{name}.values" for name in m.axes]:
+            if dotted not in present:
+                items.append(_item(
+                    dotted, "Path puntato: lo stato assegna qui il suo valore.",
+                    types.CompletionItemKind.Reference,
+                    snippet=dotted + ": ", sort="3"))
     elif ctx == "for_each":
-        # gli assi esterni sono path nel documento: i parametri engine sotto
-        # ``base.`` sono i piu' probabili, e scriverli a memoria e' dove si
-        # dimentica il prefisso
+        items.append(_item(
+            "asse_a_stati",
+            "Snippet: asse esterno a **stati nominati** — "
+            + schema.FOR_EACH_STATES_DOC,
+            types.CompletionItemKind.Class,
+            snippet="${1:griglia}:\n  ${2:fitta}: {${3:base.volume}: ${4:0}}\n"
+                    "  ${5:rada}: {}",
+            sort="2",
+        ))
+        # la manopola singola ha per nome un path nel documento: i parametri
+        # engine sotto ``base.`` sono i piu' probabili, e scriverli a memoria
+        # e' dove si dimentica il prefisso
         for dotted in EI.AXIS_PATHS:
             path_key = "base." + dotted
             if path_key in present:
@@ -350,6 +369,25 @@ def _engine_env_path(path: Tuple[str, ...], key: str) -> Optional[str]:
         return None
     dotted = ".".join([*(str(p) for p in parts[1:]), key])
     return dotted if dotted in EI.PARAMS else None
+
+
+def _enumerated_items(doc: yamlpos.Document, m: StudyModel, path: Tuple[str, ...],
+                      line: int) -> List[types.CompletionItem]:
+    """I valori di un asse a dominio enumerato, in ``baseline`` e ``values``.
+
+    Una lista aperta (``values: [``) e' YAML rotto e il modello e' vuoto: se
+    l'asse ha un alias, il suo ``path`` si legge togliendo la riga che si sta
+    scrivendo."""
+    if doc.data is None or doc.syntax_error is not None:
+        lines = doc.text.splitlines()
+        lines[line:line + 1] = [""]
+        m = build(yamlpos.parse("\n".join(lines)))
+    dom = EI.enumerated_domain(axis_slot(m, path))
+    if dom is None:
+        return []
+    return [_item(str(v), EI.WINDOWS.get(str(v), ""),
+                  types.CompletionItemKind.EnumMember, sort="1")
+            for v in dom.values]
 
 
 def _complete_item(m: StudyModel, path: Tuple[str, ...]) -> List[types.CompletionItem]:

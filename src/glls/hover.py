@@ -13,8 +13,10 @@ from lsprotocol import types
 
 from . import engine_expr as EX
 from . import engine_info as EI
+from . import for_each as FE
 from . import positions, schema
 from .convert import as_num as _num, fmt_num
+from .merged import axis_slot
 from .model import (AXES_RESERVED, STACK_RESERVED, StudyModel, bp_group_summary,
                     compact_summary, in_spread_let, is_bp_group,
                     is_compact_env, split_over_key, split_spread_over_key)
@@ -61,6 +63,15 @@ def _axis_summary(m: StudyModel, name: str) -> str:
         parts.append(f"X: camminata in `{walk.unit}` (la X possiede n)")
     else:
         parts.append("X: linear (tempi equispaziati, la Y possiede n)")
+    dom = EI.enumerated_domain(ax.path)
+    if dom is not None:
+        parts.append(f"Dominio: {dom.cosa}, "
+                     + " ".join(f"`{v}`" for v in dom.values)
+                     + f". Si enumera con `values` e vuole `interpolation: step` "
+                       f"({dom.perche_step}).")
+    if dom is not None and dom.kind == "categorical":
+        parts.append("Un nome non si muove nel tempo: sweep solo in "
+                     "`mode: discrete`, e in `stack` un nome per stream.")
     if ax.path:
         parts.append(_bounds_line(ax.path, m.loop_unit_for(),
                                   m.range_unit_for()).strip())
@@ -137,8 +148,14 @@ def _hover_key(doc: Document, m: StudyModel, path: KeyPath,
 
     if ctx == "root" and schema.is_private_key(name):
         return _md(f"**`{name}`** — {schema.PRIVATE_DOC}", rng)
-    if ctx == "for_each" and name not in schema.FOR_EACH_RESERVED:
-        return _hover_for_each_axis(m, str(name), rng)
+    if ctx == "for_each":
+        return _hover_for_each_axis(doc, m, path, rng)
+    if ctx == "for_each_state":
+        dotted = str(name)[len("base."):] if str(name).startswith("base.") else ""
+        return _md(f"Path puntato nel documento: lo stato `{path[2]}` assegna qui "
+                   f"il valore di `{name}`."
+                   + _bounds_line(dotted, positions.Resolver(doc, m, None)
+                                  .loop_unit(path), m.range_unit_for()), rng)
 
     # il nome di una mappa: il suo tipo, detto dal catalogo
     if ctx == "maps":
@@ -234,12 +251,20 @@ def _hover_key(doc: Document, m: StudyModel, path: KeyPath,
     return _md(text, rng)
 
 
-def _hover_for_each_axis(m: StudyModel, key: str,
+def _hover_for_each_axis(doc: Document, m: StudyModel, path: KeyPath,
                          rng: Optional[types.Range]) -> types.Hover:
-    """Hover di un asse esterno di ``for_each:``: il nome e' un path."""
-    text = (f"**Asse esterno di `for_each`** — il nome e' un **path nel "
-            f"documento**: ogni stato finisce in `{key}`, una cartella per "
-            f"combinazione (label `{key}=<valore>`, unite da `__`).")
+    """Hover di un asse esterno di ``for_each:``, secondo la sua forma."""
+    key, cfg = str(path[-1]), doc.get(path)
+    coda = ("\n\nOgni combinazione e' un render intero in "
+            "`generated/<study_id>/<label>/`, con le etichette degli assi unite "
+            "da `__`; `COMBO=<segmenti>` ne seleziona una fetta.")
+    if FE.axis_form(cfg) == "states":
+        labels = ", ".join(f"`{FE.slug(key)}={FE.slug(str(s))}`" for s in cfg)
+        return _md(f"**Asse esterno a stati nominati** — {schema.FOR_EACH_STATES_DOC}"
+                   f"\n\nEtichette: {labels}.{coda}", rng)
+    text = (f"**Asse esterno a manopola singola** — il nome e' un **path nel "
+            f"documento**: ogni valore finisce in `{key}`, con etichetta "
+            f"`{FE.axis_label(key)}=<valore>`.{coda}")
     dotted = key[len("base."):] if key.startswith("base.") else None
     if dotted in EI.PARAMS:
         text += _bounds_line(dotted, m.loop_unit_for(), m.range_unit_for())
@@ -390,7 +415,9 @@ def _hover_value(doc: Document, m: StudyModel, path: KeyPath,
 
     # enum documentati
     if isinstance(value, str):
-        if value in EI.WINDOWS and parent_key in ("envelope", "from", "to"):
+        if value in EI.WINDOWS and (
+                parent_key in ("envelope", "from", "to")
+                or EI.categorical_domain(axis_slot(m, path)) is not None):
             return _md(f"**{value}** — {EI.WINDOWS[value]}", rng)
         if value in EI.X_UNITS and parent_key == "unit":
             return _md(f"**{value}** — {EI.X_UNITS[value]}", rng)
