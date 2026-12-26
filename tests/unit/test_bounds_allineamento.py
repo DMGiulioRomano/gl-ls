@@ -269,3 +269,48 @@ def test_una_banda_di_deviazione_negativa_non_passa_muta():
                         "  sample: corpus.wav\n"
                         "  pointer:\n    offset_range: -0.5\n")
     assert "out-of-bounds" in codes(text)
+
+
+# --- 4. density non ha tetto (PGE #272, gl-ls #51) --------------------------
+#
+# ``density.max_val`` e' ``None``: il tetto a 4000 tagliava in silenzio il
+# quoziente ``fill_factor / grain.duration``, e il motore l'ha tolto. Resta il
+# pavimento, la guardia contro la divisione in ``1.0 / density``.
+
+
+def _density(value):
+    return BASE.replace("base:\n", f"base:\n  density: {value}\n").replace(
+        "  density:\n    baseline: 20\n    values: [10, 30]\n",
+        "  volume:\n    baseline: -6\n    values: [-12, -6]\n")
+
+
+def _density_axis(values):
+    return BASE.replace("values: [10, 30]", f"values: {values}")
+
+
+def test_density_ha_un_pavimento_e_nessun_tetto():
+    assert EI.bounds_for("density") == (0.01, None)
+
+
+def test_una_density_sopra_i_4000_non_e_fuori_bounds():
+    for text in (_density(10000), _density("[[0, 20], [6, 10000]]"),
+                 _density_axis("[5, 99999]")):
+        assert "out-of-bounds" not in codes(text), text
+
+
+def test_il_pavimento_di_density_resta():
+    for text in (_density(0.001), _density("[[0, 20], [6, 0]]"),
+                 _density_axis("[5, 0]")):
+        d = next(d for d in diags_of(text) if d.code == "out-of-bounds")
+        assert "0.01" in d.message
+        assert "4000" not in d.message
+
+
+def test_l_hover_di_density_non_dichiara_un_tetto():
+    text = _density(10000)
+    doc = yamlpos.parse(text)
+    row = text.splitlines().index("  density: 10000")
+    for col in (3, 12):     # sulla chiave, sul valore
+        v = hover.hover(doc, model.build(doc), row, col).contents.value
+        assert "4000" not in v
+        assert "[0.01, ∞]" in v

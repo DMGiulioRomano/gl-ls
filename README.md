@@ -19,7 +19,7 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 - **n-ownership** nelle due direzioni (banda senza `n` senza camminata-X;
   camminata-X con Y che enumera);
 - bounds engine su `baseline`, `values` e sugli envelope di `base.*`
-  (density [0.01, 4000], volume [-120, 24], ...), compreso il floor di
+  (density da 0.01 in su, volume [-120, 24], ...), compreso il floor di
   `grain.duration` a **1 campione** (`1/output_sr`), quello dell'engine —
   granulation-studies non ne impone piu' uno suo (gl-ls #47);
 - **grafie di registry** scambiate per chiavi YAML (`num_voices` invece di

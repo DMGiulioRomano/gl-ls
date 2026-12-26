@@ -217,7 +217,7 @@ def test_axis_alias_with_explicit_path_no_hint():
 
 
 def test_out_of_bounds_values():
-    text = BASE.replace("values: [10, 30]", "values: [10, 9000]")
+    text = BASE.replace("values: [10, 30]", "values: [10, 0.001]")
     assert "out-of-bounds" in codes(text)
 
 

@@ -138,13 +138,13 @@ def test_compact_form_nested_inside_a_group():
 
 
 def test_group_points_are_bounds_checked():
-    d = next(d for d in diags_of(_with_density("[[[0, 10], [1, 9000]], 'cubic']"))
+    d = next(d for d in diags_of(_with_density("[[[0, 10], [1, 0.001]], 'cubic']"))
              if d.code == "out-of-bounds")
     assert "density" in d.message
 
 
 def test_group_points_in_a_mixed_envelope_are_bounds_checked():
-    env = ("[[[[0.0, 10], [0.2, 9000]], 'cubic'], "
+    env = ("[[[[0.0, 10], [0.2, 0.001]], 'cubic'], "
            "[[[0.75, 6], [1.0, 20]], 'step']]")
     assert "out-of-bounds" in codes(_with_density(env))
 

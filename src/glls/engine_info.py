@@ -58,7 +58,8 @@ class ParamInfo:
 
     ``min``/``max`` a ``None`` insieme dicono *nessun bound numerico*: il
     parametro non e' un numero (``grain.envelope`` e' un nome di finestra).
-    ``max`` da solo a ``None`` e' il bound dinamico dell'engine (``loop_*``,
+    ``max`` da solo a ``None`` e' un tetto che qui non si puo' dire: o non c'e'
+    (``density``, PGE #272), o e' il bound dinamico dell'engine (``loop_*``,
     limitati alla durata del sample). ``default`` a ``None`` e' l'assenza di
     default engine, cioe' il baseline obbligatorio in un asse; puo' anche non
     essere un numero, per gli stessi parametri senza bounds.
@@ -73,9 +74,10 @@ class ParamInfo:
 
 # path YAML dotted (come compaiono in axes.path e in spread.over) -> info
 PARAMS: Dict[str, ParamInfo] = {
-    "density": ParamInfo(0.01, 4000, None, "grani/s",
+    "density": ParamInfo(0.01, None, None, "grani/s",
         "Frequenza di emissione dei grani. L'unica altezza del sistema: sotto "
-        "~20 Hz ritmo, sopra pitch, in mezzo flutter."),
+        "~20 Hz ritmo, sopra pitch, in mezzo flutter. Ha un pavimento e "
+        "nessun tetto (PGE #272)."),
     "fill_factor": ParamInfo(0.001, 50, 2.0, "adimensionale",
         "density = fill_factor / grain.duration; ha priorita' su density."),
     "distribution": ParamInfo(0, 1, 0.0, "0..1",
