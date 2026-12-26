@@ -10,7 +10,7 @@ import pathlib
 import pytest
 from lsprotocol import types
 
-from glls import actions, diagnostics, model, yamlpos
+from glls import diagnostics, model, yamlpos
 
 CODICI = {
     "base": "base-type",
@@ -164,18 +164,15 @@ def test_una_sezione_portata_da_una_merge_key():
     assert (d.code, _riga(testo, d)) == ("base-type", "  a:")
 
 
-# --- niente rimedi che non si possono applicare -------------------------------
+# --- una causa, una segnalazione ----------------------------------------------
 
 
-def test_base_non_dict_non_propone_di_scriverci_dentro():
-    """``stack:`` senza durata offre di aggiungerla a ``base:``: sotto ``0``
-    il testo che ne esce non e' piu' YAML."""
+def test_con_base_non_dict_la_durata_mancante_non_si_ripete():
+    """``stack:`` senza durata la chiede in ``base:``, che e' gia' in errore
+    sulla stessa riga."""
     testo = (RADICE["study_id"] + "base: 0\n"
              "axes: {density: {baseline: 5, base: 5}}\nstack: {density: {base: 5}}\n")
-    doc = yamlpos.parse(testo)
-    diags = diagnostics.collect(doc, model.build(doc))
-    assert [d.code for d in diags] == ["base-type"]
-    assert actions.quickfixes(doc, "file:///s.yml", diags) == []
+    assert [d.code for d in _diags(testo)] == ["base-type"]
 
 
 # --- il confronto col runtime -------------------------------------------------

@@ -291,7 +291,7 @@ def _check_stack_duration(bag: Bag, doc: Document, m: StudyModel) -> None:
     if m.declares_duration():
         return
     if _not_a_block(doc.get(("base",))):
-        return      # manca il posto dove scriverla: lo dice _check_sections
+        return      # la riga di 'base:' e' gia' in errore (_check_sections)
     remedy = ("Dichiara 'base: {duration: <secondi>}' (default per tutti gli "
               "stream) oppure 'duration:' nella entry dello stream.")
     if not m.has_stack:
