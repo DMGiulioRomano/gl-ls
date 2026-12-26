@@ -16,7 +16,7 @@ import pytest
 import yaml
 from lsprotocol import converters, types
 
-from glls import actions, diagnostics, exprlang, model, yamlpos
+from glls import actions, completion, diagnostics, exprlang, model, yamlpos
 
 NOMI = ["1", "1.5", "on", "null", "2020-01-02"]
 
@@ -305,3 +305,25 @@ def test_ogni_mapping_del_documento(sezione, chiave):
             diags = _diags(_con(path, chiave, valore))
             json.dumps(converter.unstructure(diags))
             assert any("'basee'" in d.message for d in diags), (path, valore)
+
+
+# --- il completamento -------------------------------------------------------
+
+
+@pytest.mark.parametrize("nome", ["1", "on", "null", "2020-01-02"])
+@pytest.mark.parametrize("coda", [
+    "stack:\n  ", "sweep:\n  orderings:\n    - ",
+], ids=["stack", "orderings"])
+def test_il_completamento_propone_il_nome_com_e_scritto(coda, nome):
+    """Un asse cosi' con ``path:`` e' legittimo, e il completamento sollevava:
+    l'editor non proponeva piu' niente, nemmeno gli altri assi."""
+    testo = ("study_id: x\naxes:\n"
+             f"  {nome}: {{path: density, baseline: 1, values: [1, 2]}}\n"
+             "  pan: {baseline: 0, values: [0, 1]}\n" + coda)
+    doc = yamlpos.parse(testo)
+    righe = testo.split("\n")
+    voci = {i.label for i in completion.complete(
+        doc, model.build(doc), len(righe) - 1, len(righe[-1]))}
+    assert {nome, "pan"} <= voci
+    if "orderings" in coda:
+        assert f"[{nome}, pan]" in voci
