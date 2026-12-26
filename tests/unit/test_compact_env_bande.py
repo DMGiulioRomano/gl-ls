@@ -60,12 +60,11 @@ def test_asse_punto_del_pattern_a_tre_elementi_e_errore():
     assert "compact-point" in _codes(_axis("[[[0, 0], [25, 1, 'step']], 1, 4]"))
 
 
-def test_asse_x_fuori_scala_e_warning():
+def test_asse_x_fuori_scala_e_errore():
     doc = yamlpos.parse(_axis("[[[0, 0], [125, 1]], 1, 4]"))
-    warns = [d for d in diagnostics.collect(doc, model.build(doc))
-             if d.code == "compact-x"]
-    assert len(warns) == 1
-    assert warns[0].severity == types.DiagnosticSeverity.Warning
+    ds = [d for d in diagnostics.collect(doc, model.build(doc))
+          if d.code == "compact-x"]
+    assert [d.severity for d in ds] == [types.DiagnosticSeverity.Error]
 
 
 def test_il_messaggio_non_cita_piu_il_let():

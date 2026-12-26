@@ -3,8 +3,9 @@
 ``[pattern, end_time, n_reps, interp?, time_dist?, wrap?]``: la sintassi loop
 dell'engine, ammessa nelle manopole di documento e di gruppo. Qui si verifica
 il riconoscimento (che non collide con le forme statiche di Env), i due
-vincoli propri dello studio (``end_time`` = 1, punti a coppie), il warning
-sulle ``x%`` fuori scala e le feature d'appoggio: hover, inlay, semantic token
+vincoli propri dello studio (``end_time`` = 1, punti a coppie), l'errore sulle
+``x%`` fuori scala (gli altri guard del motore stanno in
+``test_forma_envelope.py``) e le feature d'appoggio: hover, inlay, semantic token
 dei posizionali, snippet di completamento.
 
 Gli stessi vincoli fuori da ``let:`` (bande di asse, camminata-X, ``drift.step``)
@@ -83,12 +84,10 @@ def test_punto_del_pattern_a_tre_elementi_e_errore():
     assert "compact-point" in _codes("[[[0, 0], [25, 1, 'step']], 1, 4]")
 
 
-def test_x_fuori_scala_e_warning():
+def test_x_fuori_scala_e_errore():
     doc, m, _ = _doc("[[[0, 0], [125, 1]], 1, 4]")
-    warns = [d for d in diagnostics.collect(doc, m)
-             if d.code == "compact-x"]
-    assert len(warns) == 1
-    assert warns[0].severity == types.DiagnosticSeverity.Warning
+    ds = [d for d in diagnostics.collect(doc, m) if d.code == "compact-x"]
+    assert [d.severity for d in ds] == [types.DiagnosticSeverity.Error]
 
 
 def test_vincoli_valgono_anche_nel_let_di_gruppo():
