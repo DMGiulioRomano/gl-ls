@@ -3310,14 +3310,16 @@ def _check_for_each(bag: Bag, doc: Document, m: StudyModel) -> None:
 
 
 def _fe_anchor(doc: Document, kp: KeyPath) -> KeyPath:
-    """Dove sta ``kp`` nel testo. Le posizioni indicizzano le chiavi com'erano
-    scritte, i dati come le ha lette YAML: ``1:`` e' ``"1"`` di la' e ``1`` di
-    qua. Se neanche il testo si ritrova (``on:`` e' ``True``), il blocco."""
-    for cand in (kp, kp[:1] + tuple(k if isinstance(k, str) else str(k)
-                                    for k in kp[1:])):
-        if doc.entry(cand) is not None:
-            return cand
-    return _fe_anchor(doc, kp[:-1]) if len(kp) > 1 else kp
+    """Dove sta ``kp`` nel testo, o il contenitore piu' vicino che si ritrova.
+    Le posizioni indicizzano le chiavi com'erano scritte, i dati come le ha
+    lette YAML: ``on:`` e' ``"on"`` di la' e ``True`` di qua."""
+    out = kp[:1]
+    for key in kp[1:]:
+        written = doc.written_key(out, key)
+        if written is None:
+            break
+        out += (written,)
+    return out
 
 
 def _fe_not_a_string(name: Any, cosa: str) -> str:

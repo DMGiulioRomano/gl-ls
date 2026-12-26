@@ -207,6 +207,16 @@ def test_lo_stato_con_chiave_numerica_ha_una_riga():
     assert _testo_a(text, d) == "bse.volume"
 
 
+@pytest.mark.parametrize("stato", ["on", "off", "yes", "1", "2024", "~"])
+def test_il_rimedio_non_cade_sul_nome_dell_asse(stato):
+    """YAML legge ``on:`` come ``True``: senza ritrovare la chiave com'e'
+    scritta, «Rinomina» riscriveva il nome dell'asse."""
+    text = studio(f"griglia:\n    {stato}: {{base.volum: 0}}")
+    (d,) = diags_of(text)
+    assert _testo_a(text, d) == "base.volum"
+    assert d.data["fix"] == {"kind": "rename", "new": "base.volume"}
+
+
 def test_due_chiavi_in_concorrenza_sono_ambigue():
     base = BASE.replace("axes:\n", "axes:\n  grain: {path: pan, values: [1]}\n")
     got = diags_of(studio("g: {a: {axes.grain.duration.values: [0.1]}}", base))

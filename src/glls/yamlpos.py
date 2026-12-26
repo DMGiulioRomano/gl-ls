@@ -93,6 +93,25 @@ class Document:
     def iter_entries(self) -> Iterator[Entry]:
         return iter(self.entries.values())
 
+    def written_key(self, parent: KeyPath, key: Any) -> Optional[Any]:
+        """La chiave ``key`` di ``data`` com'e' scritta sotto ``parent``, o None.
+
+        ``entries`` tiene il testo e ``data`` il valore che YAML ne legge:
+        ``1:``, ``on:`` e ``~:`` sono ``1``, ``True`` e ``None``."""
+        if self.entry(parent + (key,)) is not None:
+            return key
+        if isinstance(key, str):
+            return None
+        for path in self.entries:
+            if path and path[:-1] == parent and isinstance(path[-1], str):
+                try:
+                    read = yaml.safe_load(path[-1])
+                except yaml.YAMLError:
+                    continue
+                if type(read) is type(key) and read == key:
+                    return path[-1]
+        return None
+
     # ------------------------------------------------------------------
     def path_at(self, line: int, col: int) -> Tuple[KeyPath, str]:
         """(path, dove) del nodo piu' profondo che contiene la posizione.
