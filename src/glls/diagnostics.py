@@ -655,7 +655,7 @@ def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Assi a dominio enumerato (gl-ls #56)
+# Assi a dominio enumerato (gl-ls #56, #58)
 
 
 @dataclass(frozen=True)
@@ -733,7 +733,8 @@ def _enumerated_values(view: StreamView, name: str, cfg: Dict[str, Any],
         yield _Finding(
             view.anchor_axis(name, marker),
             f"Asse '{name}': {dom.cosa} enumera i valori, non li genera — "
-            f"{dom.perche_values}. Dichiarali con 'values: [...]'.",
+            f"{dom.perche_values}. Dichiarali con 'values: "
+            f"[{dom.text() if dom.kind == 'discrete' else '...'}]'.",
             "axis-enumerates")
     elif isinstance(values, list):
         slots += [(("values", i), f"values[{i}]", v) for i, v in enumerate(values)]
@@ -2084,7 +2085,7 @@ def _check_engine_block(bag: Bag, doc: Document, m: StudyModel,
         # intervallo: il controllo generico tacerebbe su 0 e su 0.3 — che i
         # bounds ammettono — e parlerebbe una seconda volta su 5, dove
         # ``_check_read_direction`` ha gia' detto la cosa piu' precisa. I
-        # bounds restano nel registro perche' li' li leggono assi e over.
+        # bounds restano nel registro perche' li' li legge spread.over.
         if dotted == "grain.read_direction":
             continue
         v = doc.get(bpath + parts)

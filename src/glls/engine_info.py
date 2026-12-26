@@ -348,59 +348,6 @@ WINDOWS: Dict[str, str] = {
     "all": "Espande a tutte le finestre disponibili.",
 }
 
-# ---------------------------------------------------------------------------
-# Path il cui dominio si enumera: un asse li' elenca i suoi valori con
-# ``values`` e salta dall'uno all'altro (``interpolation: step``). Il dominio e'
-# del path, quindi vale anche sotto un alias (``path: grain.envelope``).
-
-
-@dataclass(frozen=True)
-class EnumDomain:
-    """Il dominio enumerato di un path.
-
-    ``cosa`` lo nomina nei messaggi, ``membro`` ne nomina un elemento,
-    ``perche_values`` e ``perche_step`` dicono cosa succederebbe altrimenti."""
-
-    kind: str
-    values: Tuple
-    cosa: str
-    membro: str
-    perche_values: str
-    perche_step: str
-
-    def __contains__(self, v: object) -> bool:
-        return isinstance(v, str) and v in self.values
-
-    def text(self) -> str:
-        return ", ".join(str(v) for v in self.values)
-
-
-#: ``categorical_domain`` di granstudies: ``WindowRegistry.all_names()``, cioe'
-#: il catalogo piu' l'alias ``triangle``. ``all`` no: in ``base.grain.envelope``
-#: e' una parola dell'engine («tutte»), non il nome di una finestra.
-_CATEGORICAL = {
-    "grain.envelope": EnumDomain(
-        kind="categorical",
-        values=tuple(sorted(w for w in WINDOWS if w != "all")),
-        cosa="un asse categoriale",
-        membro="un nome di finestra",
-        perche_values="'ramp' e la banda producono numeri, non nomi",
-        perche_step="fra due nomi non c'e' rampa da percorrere",
-    ),
-}
-
-
-def categorical_domain(path: object) -> Optional[Tuple]:
-    """I nomi ammessi per un path categoriale, o None se il path non lo e'."""
-    dom = _CATEGORICAL.get(path) if isinstance(path, str) else None
-    return dom.values if dom else None
-
-
-def enumerated_domain(path: object) -> Optional[EnumDomain]:
-    """Il dominio enumerato di un path engine, o None se e' un intervallo."""
-    return _CATEGORICAL.get(path) if isinstance(path, str) else None
-
-
 CHORDS = [
     "maj", "min", "dim", "aug", "sus2", "sus4",
     "dom7", "maj7", "min7", "dim7", "minmaj7",
@@ -555,6 +502,84 @@ READ_DIRECTION_VALUES = (-1.0, 1.0)
 # L'unica interpolazione ammessa, e quella imposta dalla chiave
 # (``REQUIRED_INTERP``): il verso ha due stati, non una rampa fra i due.
 READ_DIRECTION_INTERP = "step"
+
+# ---------------------------------------------------------------------------
+# Path il cui dominio si enumera: un asse li' elenca i suoi valori con
+# ``values`` e salta dall'uno all'altro (``interpolation: step``). Il dominio e'
+# del path, quindi vale anche sotto un alias (``path: grain.envelope``).
+
+
+@dataclass(frozen=True)
+class EnumDomain:
+    """Il dominio enumerato di un path.
+
+    ``kind``: ``categorical`` (nomi, che nel tempo non si muovono) o
+    ``discrete`` (numeri di un insieme, che si muovono a gradini). ``cosa`` lo
+    nomina nei messaggi, ``membro`` ne nomina un elemento, ``perche_values`` e
+    ``perche_step`` dicono cosa succederebbe altrimenti."""
+
+    kind: str
+    values: Tuple
+    cosa: str
+    membro: str
+    perche_values: str
+    perche_step: str
+
+    def __contains__(self, v: object) -> bool:
+        """``True`` non e' ``1`` e ``"1"`` nemmeno: prima il tipo, poi il
+        confronto (che su una lista o un nodo-expr non sarebbe hashabile)."""
+        if self.kind == "categorical":
+            return isinstance(v, str) and v in self.values
+        return (isinstance(v, (int, float)) and not isinstance(v, bool)
+                and v in self.values)
+
+    def text(self) -> str:
+        return ", ".join(str(v) for v in self.values)
+
+
+_ENUMERATED = {
+    # ``categorical_domain`` di granstudies: ``WindowRegistry.all_names()``,
+    # cioe' il catalogo piu' l'alias ``triangle``. ``all`` no: in
+    # ``base.grain.envelope`` e' una parola dell'engine («tutte»), non il nome
+    # di una finestra.
+    "grain.envelope": EnumDomain(
+        kind="categorical",
+        values=tuple(sorted(w for w in WINDOWS if w != "all")),
+        cosa="un asse categoriale",
+        membro="un nome di finestra",
+        perche_values="'ramp' e la banda producono numeri, non nomi",
+        perche_step="fra due nomi non c'e' rampa da percorrere",
+    ),
+    # ``discrete_domain``: i bounds (-1, 1) del registry sono l'inviluppo
+    # dell'insieme, non il dominio, e ammettono 0 e 0.3
+    "grain.read_direction": EnumDomain(
+        kind="discrete",
+        values=tuple(int(v) for v in READ_DIRECTION_VALUES),
+        cosa="un asse a dominio discreto",
+        membro="un elemento dell'insieme",
+        perche_values="'ramp' e la banda passano per valori intermedi, che "
+                      "l'engine rifiuta invece di arrotondare",
+        perche_step="una rampa passerebbe per valori che l'insieme non ha, e "
+                    "l'engine accetta solo 'step'",
+    ),
+}
+
+
+def enumerated_domain(path: object) -> Optional[EnumDomain]:
+    """Il dominio enumerato di un path engine, o None se e' un intervallo."""
+    return _ENUMERATED.get(path) if isinstance(path, str) else None
+
+
+def categorical_domain(path: object) -> Optional[Tuple]:
+    """I nomi ammessi per un path categoriale, o None se il path non lo e'."""
+    dom = enumerated_domain(path)
+    return dom.values if dom and dom.kind == "categorical" else None
+
+
+def discrete_domain(path: object) -> Optional[Tuple]:
+    """I numeri ammessi per un path a dominio discreto, o None."""
+    dom = enumerated_domain(path)
+    return dom.values if dom and dom.kind == "discrete" else None
 
 # ---------------------------------------------------------------------------
 # ``deviation_probability``: le chiavi della forma per-parametro.

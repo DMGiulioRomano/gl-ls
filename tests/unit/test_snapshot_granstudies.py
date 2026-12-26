@@ -410,7 +410,7 @@ def test_gli_indirizzi_dell_engine_nei_commenti_esistono():
 
 
 # ---------------------------------------------------------------------------
-# I domini enumerati (gl-ls #56)
+# I domini enumerati (gl-ls #56, #58)
 
 
 @needs_runtime
@@ -420,5 +420,14 @@ def test_i_domini_categoriali_sono_quelli_del_runtime():
     for path in sorted(set(gs_bounds.known_paths()) | EI.known_paths()):
         loro = gs_bounds.categorical_domain(path)
         nostro = EI.categorical_domain(path)
+        assert (nostro is None) == (loro is None), path
+        assert loro is None or set(nostro) == set(loro), path
+
+
+@needs_runtime
+def test_i_domini_discreti_sono_quelli_del_runtime():
+    for path in sorted(set(gs_bounds.known_paths()) | EI.known_paths()):
+        loro = gs_bounds.discrete_domain(path)
+        nostro = EI.discrete_domain(path)
         assert (nostro is None) == (loro is None), path
         assert loro is None or set(nostro) == set(loro), path

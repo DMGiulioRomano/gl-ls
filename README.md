@@ -35,6 +35,10 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   `interpolation: step`, scritta o ereditata. Un nome non si muove nel tempo:
   e' errore l'asse mosso sotto `sweep.mode: envelope`/`both`, e piu' di un nome
   per stream in `stack`. Tutto letto sul documento fuso di ogni stream;
+- **assi a dominio discreto** (`grain.read_direction`): i valori sono `-1` e `1`
+  e nient'altro — `0` e `0.3` stanno nei bounds ma non nell'insieme — con le
+  stesse due regole dei categoriali, `values` e `step`. Un verso pero' si muove,
+  sia in `sweep.mode: envelope` sia in `stack`;
 - unit della camminata (`hz | s | bpm`), chiavi non ammesse nel walk,
   migrazione dei wrapper deprecati `rand:`/`cps:` (con quick fix);
 - coerenza dei conteggi in `spread` (n dichiarato vs posseduti); con **`n` come
@@ -124,8 +128,8 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 **Completamento contestuale** — chiavi per contesto (root, asse, sweep, stack,
 walk, spread, superficie engine dentro `base:`), valori enum (finestre,
 interpolation, unit, mode...), nomi d'asse dentro `stack:` e `orderings`,
-path engine per `path:`, nomi di finestra in `values`/`baseline` di un asse
-`grain.envelope`, path puntati per `spread.over`, file audio per
+path engine per `path:`, i valori ammessi in `values`/`baseline` di un asse a
+dominio enumerato (finestre, verso), path puntati per `spread.over`, file audio per
 `sample:`, snippet (nuovo asse, camminata, entry-spread, manopola a cicli).
 Funziona anche a documento sintatticamente rotto (inferenza dall'indentazione).
 

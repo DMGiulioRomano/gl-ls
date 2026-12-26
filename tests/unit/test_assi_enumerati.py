@@ -1,9 +1,12 @@
-"""Gli assi il cui dominio si enumera (gl-ls #56, e #50 che ne e' il doppione).
+"""Gli assi il cui dominio si enumera (gl-ls #56, #58; #50 e' il doppione della
+prima).
 
 ``grain.envelope`` e' un asse **categoriale**: i valori sono nomi di finestra,
-non numeri. In granstudies le regole stanno in ``study_spec`` (dominio,
-generatore, ``interpolation: step``), ``envelope_sweep`` e ``stack`` (dove un
-asse categoriale non si puo' muovere).
+non numeri. ``grain.read_direction`` e' **discreto**: i valori sono numeri, ma
+di un insieme (-1 e 1) e non dell'intervallo fra i due. In granstudies le regole
+comuni stanno in ``study_spec`` (dominio, generatore, ``interpolation: step``);
+``envelope_sweep`` e ``stack`` fermano solo il categoriale, perche' un numero
+nel tempo l'engine lo legge.
 
 ``CASI`` porta il verdetto del runtime accanto a ogni studio, e
 ``test_il_runtime_da_lo_stesso_verdetto`` lo richiede al runtime stesso quando
@@ -152,7 +155,70 @@ CATEGORIALE = [
                "  v_2: {base.pan: 30}\n"), OK),
 ]
 
-CASI = CATEGORIALE
+RD = "grain.read_direction: {baseline: 1, values: [-1, 1], interpolation: step}"
+
+
+def verso(**kw):
+    """L'asse ``grain.read_direction`` con le chiavi date, in forma flow."""
+    cfg = {"baseline": "1", "interpolation": "step", **kw}
+    return ("grain.read_direction: {"
+            + ", ".join(f"{k}: {v}" for k, v in cfg.items() if v) + "}")
+
+
+DISCRETO = [
+    ("verso", assi(RD), OK),
+    ("verso-float", assi(verso(values="[-1.0, 1.0]")), OK),
+    ("verso-un-valore", assi(verso(values="[-1]")), OK),
+    ("verso-alias",
+     assi("v: {path: grain.read_direction, baseline: 1, values: [-1], "
+          "interpolation: step}"), OK),
+    # dentro i bounds e fuori dall'insieme: l'intervallo li ammetteva
+    ("verso-zero", assi(verso(values="[-1, 0, 1]")), "axis-domain"),
+    ("verso-intermedio", assi(verso(values="[-1, 0.3]")), "axis-domain"),
+    ("verso-baseline", assi(verso(baseline="0.5", values="[-1, 1]")),
+     "axis-domain"),
+    # fuori da tutti e due: una diagnostica sola
+    ("verso-fuori-bounds", assi(verso(values="[5]")), "axis-domain"),
+    ("verso-true", assi(verso(values="[true]")), "axis-domain"),
+    ("verso-stringa", assi(verso(values="['1']")), "axis-domain"),
+    ("verso-expr", assi(verso(values="[{expr: '1'}]")), "axis-domain"),
+    ("verso-alias-fuori",
+     assi("v: {path: grain.read_direction, baseline: 1, values: [0], "
+          "interpolation: step}"), "axis-domain"),
+    ("verso-senza-baseline", assi(verso(baseline="", values="[-1, 1]")),
+     "baseline-required"),
+    # si enumera, non si genera
+    ("verso-rampa", assi(verso(ramp="{start: -1, stop: 1, step: 0.5}")),
+     "axis-enumerates"),
+    ("verso-rampa-che-cade-sull-insieme",
+     assi(verso(ramp="{start: -1, stop: 1, step: 2}")), "axis-enumerates"),
+    ("verso-banda", assi(verso(base="-1", range="2", n="4")), "axis-enumerates"),
+    ("verso-banda-della-camminata",
+     assi(verso(base="-1", range="2"),
+          "stack: {grain.read_direction: {base: 1}}\n"), "axis-enumerates"),
+    ("verso-scalare", assi(verso(values="-1")), "axis-enumerates"),
+    # l'interpolazione
+    ("verso-default-linear", assi(verso(values="[-1, 1]", interpolation="")),
+     "axis-interpolation"),
+    ("verso-linear", assi(verso(values="[-1, 1]", interpolation="linear")),
+     "axis-interpolation"),
+    ("verso-linear-ereditato",
+     assi("interpolation: linear\n" + verso(values="[-1, 1]", interpolation="")),
+     "axis-interpolation"),
+    ("verso-step-ereditato",
+     assi("interpolation: step\n" + verso(values="[-1, 1]", interpolation="")), OK),
+    # a differenza di un nome, un verso si muove
+    ("verso-in-envelope", assi(RD, "sweep: {mode: envelope}\n"), OK),
+    ("verso-in-both", assi(f"{RD}\n{DEN}", "sweep: {mode: both}\n"), OK),
+    ("verso-in-stack", assi(RD, "stack: {}\n"), OK),
+    ("verso-camminata",
+     assi(RD, "stack: {grain.read_direction: {base: 1}}\n"), "n-ownership"),
+    ("verso-camminata-tolta-dallo-stream",
+     assi(RD, "stack: {grain.read_direction: {base: 1}}\nstreams:\n"
+              "  a: {stack.grain.read_direction: null}\n"), OK),
+]
+
+CASI = CATEGORIALE + DISCRETO
 
 
 def diags_of(text):
@@ -192,7 +258,9 @@ def test_il_runtime_da_lo_stesso_verdetto(text, codice):
     if codice is None:
         tutto()
     else:
-        with pytest.raises(ValueError):
+        # TypeError: ``values: -1`` senza lista il runtime non lo spiega, ma
+        # si ferma li' (``list(-1)`` in ``y_generator``)
+        with pytest.raises((ValueError, TypeError)):
             tutto()
 
 
@@ -252,13 +320,24 @@ def test_values_senza_lista_propone_la_lista():
     assert d.data["fix"] == {"kind": "rename-value", "new": "[expodec]"}
 
 
-def test_la_camminata_non_rimanda_alla_banda():
+@pytest.mark.parametrize("asse, nome", [(UNA, "grain.envelope"),
+                                        (RD, "grain.read_direction")])
+def test_la_camminata_non_rimanda_alla_banda(asse, nome):
     """Su un asse enumerato la banda e' vietata: suggerirla sposterebbe
     l'errore invece di toglierlo."""
-    text = assi(UNA, "stack: {grain.envelope: {base: 1}}\n")
+    text = assi(asse, f"stack: {{{nome}: {{base: 1}}}}\n")
     d = _una(text)
-    assert _testo_a(text, d) == "grain.envelope"
-    assert "banda" not in d.message and "stack.grain.envelope" in d.message
+    assert _testo_a(text, d) == nome
+    assert "banda" not in d.message and f"stack.{nome}" in d.message
+
+
+def test_il_verso_dice_l_insieme_e_non_l_intervallo():
+    text = assi(verso(values="[-1, 0.3]"))
+    d = _una(text)
+    assert _testo_a(text, d) == "0.3"
+    assert "-1, 1" in d.message and "[-1, 1]" not in d.message
+    d = _una(assi(verso(ramp="{start: -1, stop: 1, step: 2}")))
+    assert "values: [-1, 1]" in d.message
 
 
 def test_il_rilievo_di_uno_stream_lo_nomina_e_sta_nel_suo_blocco():
@@ -304,6 +383,21 @@ def test_completion_dei_nomi_di_finestra(riga, asse):
     labels = _labels(assi(corpo) + riga + "\n", riga)
     assert {"hanning", "expodec", "triangle"} <= labels
     assert "all" not in labels
+
+
+@pytest.mark.parametrize("riga", ["    values: [", "    baseline: "])
+def test_completion_dei_due_versi(riga):
+    text = assi("grain.read_direction:\n  interpolation: step") + riga + "\n"
+    assert _labels(text, riga) == {"-1", "1"}
+
+
+def test_hover_del_verso():
+    text = assi(RD)
+    doc = yamlpos.parse(text)
+    v = hover.hover(doc, model.build(doc), text.splitlines().index("  " + RD),
+                    4).contents.value
+    assert "discreto" in v and "`-1`" in v and "`1`" in v
+    assert "un nome per stream" not in v
 
 
 def test_completion_su_un_asse_numerico_tace():

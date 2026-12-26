@@ -151,8 +151,8 @@ Tre strati, tutti puri e testabili senza LSP:
     posizione non eredita un rilievo che non gli appartiene;
   - `grain.read_direction` ha un **dominio**, l'insieme `{-1, +1}`, non un
     intervallo. I bounds `[-1, 1]` restano nel registro di `engine_info` —
-    li' li leggono assi e `spread.over` — ma il controllo del blocco engine li
-    salta: il generico tacerebbe su `0` e su `0.3`, che i bounds ammettono, e
+    li' li legge `spread.over` — ma il blocco engine e gli assi (gl-ls #58) li
+    saltano: il generico tacerebbe su `0` e su `0.3`, che i bounds ammettono, e
     parlerebbe una seconda volta su `5`, dove la regola del dominio ha gia'
     detto la cosa piu' precisa;
   - `deviation_probability` accetta corpi che il runtime costruisce e corpi che
@@ -201,8 +201,11 @@ Tre strati, tutti puri e testabili senza LSP:
   prova da solo su una copia del documento: due assi che si toccano sono gia' un
   errore, quindi nessuno puo' preparare la sezione che serve a un altro.
 - **Un dominio enumerato e' del path, e si legge sul documento fuso** (gl-ls
-  #56, #50). Un asse su `grain.envelope` elenca nomi: gli slot strutturali e i
-  bounds, scritti per i numeri, li' erano falsi rossi. `engine_info` tiene il
+  #56, #50, #58). Un asse su `grain.envelope` elenca nomi: gli slot strutturali e
+  i bounds, scritti per i numeri, li' erano falsi rossi. Uno su
+  `grain.read_direction` elenca numeri di un insieme, e i bounds tacevano su `0`.
+  E' lo stesso concetto — i valori si enumerano e si salta dall'uno all'altro — e
+  cambia solo il tipo degli elementi e se l'asse si puo' muovere (`kind`). `engine_info` tiene il
   dominio (`enumerated_domain`), con le ragioni che entrano nei messaggi; il
   catalogo e' quello di `WindowRegistry` — verificato nome per nome da
   `test_snapshot_granstudies.py`, non importato — e non ha `all`, che in
