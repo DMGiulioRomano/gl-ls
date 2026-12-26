@@ -124,6 +124,16 @@ def test_il_messaggio_dice_cosa_c_e_e_come_si_scrive():
     assert "base: {sample:" in d.message
 
 
+def test_un_valore_lungo_si_taglia_nel_messaggio():
+    """``streams:`` scritto come lista, nella forma dei documenti dell'engine:
+    il messaggio non si porta dietro tutto il brano."""
+    voci = "".join(f"  - {{stream_id: s{i}, volume: -3}}\n" for i in range(40))
+    (d,) = _di_sezione(_studio(coda="streams:\n" + voci))
+    assert d.code == "streams-type"
+    assert "trovato [{'stream_id': 's0'" in d.message
+    assert len(d.message) < 250
+
+
 def test_un_magazzino_privato_non_e_una_sezione():
     assert _di_sezione(_studio(coda="_tmpl: {base: 0, let: 6}\n")) == []
 
@@ -180,7 +190,8 @@ def test_con_base_non_dict_la_durata_mancante_non_si_ripete():
 
 def _runtime(testo):
     """La riga (0-based) su cui il runtime ferma una sezione, o None."""
-    yaml_loc = pytest.importorskip("granstudies.yaml_loc")
+    pytest.importorskip("granstudies.study_spec")   # vuole anche numpy
+    from granstudies import yaml_loc
     from granstudies.errors import SpecError
     from granstudies.study_spec import reject_non_dict_sections
 
@@ -210,7 +221,8 @@ def test_le_sezioni_controllate_sono_quelle_del_runtime():
 @pytest.mark.parametrize("caso", PUNTATE)
 def test_il_runtime_da_la_stessa_risposta_sulle_puntate(caso):
     """``base.grain`` puntato diventa una sezione solo nel documento fuso."""
-    yaml_loc = pytest.importorskip("granstudies.yaml_loc")
+    pytest.importorskip("granstudies.study_spec")   # vuole anche numpy
+    from granstudies import yaml_loc
     from granstudies.errors import SpecError
     from granstudies.study_spec import resolve_streams
 

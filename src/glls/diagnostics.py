@@ -202,9 +202,12 @@ def _check_sections(bag: Bag, doc: Document, m: StudyModel) -> None:
         if not _not_a_block(value) or path in reported:
             return
         reported.add(path)
+        found = repr(value)
+        if len(found) > 80:     # 'streams:' scritto come lista e' tutto il brano
+            found = found[:79] + "…"
         bag.add(_fe_anchor(doc, path),
                 f"'{path[-1]}' dev'essere un blocco di chiavi (un dict), "
-                f"trovato {value!r}. Es. '{esempio}'. Se non serve, togli la "
+                f"trovato {found}. Es. '{esempio}'. Se non serve, togli la "
                 "riga.", code=code)
 
     def grain(value: Any, path: KeyPath) -> None:
