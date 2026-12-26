@@ -84,6 +84,13 @@ Tre strati, tutti puri e testabili senza LSP:
   `voices.num_voices` e `voices.scatter`, e non conosce piu'
   `pointer.deviation`. La diagnostica resta, perche' un asse su `num_voices`
   passa ancora il suo parse senza un errore.
+- **Una modifica segue lo stile del blocco che tocca** (gl-ls #71). Un blocco a
+  righe finisce dove finisce il suo testo, non dove cade il mark di YAML, che sta
+  sul token dopo (`Document.written_span`). In uno in riga (`pan: {baseline: 0}`)
+  la riga e' anche delle altre chiavi: una chiave si toglie con la sua virgola
+  (`_flow_item`) e si aggiunge fra le graffe (`_first_key`). Dove non si puo'
+  scrivere bene l'azione non si offre: sotto un alias il testo e' dell'ancora,
+  che serve anche altrove.
 - **Ricalcoli come code action con TextEdit**, non come comandi custom: cosi'
   funzionano in ogni client senza supporto speciale (`workspace/applyEdit`
   non serve, l'edit viaggia nella risposta).
@@ -225,7 +232,9 @@ Tre strati, tutti puri e testabili senza LSP:
   durata del file non si potesse confrontare niente; il runtime ha trovato due
   cose che dalla durata non dipendono, e qui si rispecchiano: il tetto e' la fine
   del file, cioe' **1**, e il segno non cambia, cioe' il minimo e' **0** — anche
-  per `loop_dur`, dove e' piu' largo del vero. Il dominio si sostituisce in
+  per `loop_dur`, dove e' piu' largo del vero. Li' pero' lo zero e' escluso,
+  `(0, 1]`: 0.005 secondi sono piu' di zero su qualunque file, e il motore
+  rifiuta lo stream (granulation-studies #106). Il dominio si sostituisce in
   `info_for`, come per le bande `relative`, quindi hover e diagnostica dicono la
   stessa cosa. `pointer.start` ha solo il minimo: oltre la fine l'engine rientra
   col modulo. Una `loop_unit` fuori vocabolario non confronta nulla.
@@ -275,8 +284,8 @@ Tre strati, tutti puri e testabili senza LSP:
   non i `values` di spread (semantica ambigua).
 - I bounds dinamici dell'engine (`loop_* <= sample_dur`) non sono verificati
   **in secondi**. Sotto `loop_unit: normalized` si': vedi la decisione sopra.
-  Resta fuori `loop_dur: 0`, che il motore rifiuta su qualunque file e
-  granstudies lascia passare.
+  Una frazione positiva piccola di `loop_dur` passa, e su un file corto la
+  rifiuta il motore.
   La durata del sample gl-ls ora la sa leggere (la usa l'inlay delle posizioni
   normalizzate), ma la diagnostica guarda il documento e basta: una regola che
   dipende da un file che cambia senza che il documento cambi darebbe errori

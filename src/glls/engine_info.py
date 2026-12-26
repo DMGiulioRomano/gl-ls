@@ -62,7 +62,8 @@ class ParamInfo:
     (``density``, PGE #272), o e' il bound dinamico dell'engine (``loop_*``,
     limitati alla durata del sample). ``default`` a ``None`` e' l'assenza di
     default engine, cioe' il baseline obbligatorio in un asse; puo' anche non
-    essere un numero, per gli stessi parametri senza bounds.
+    essere un numero, per gli stessi parametri senza bounds. ``min_excluded``:
+    il minimo e' a sua volta fuori (``loop_dur`` in frazioni, ``info_for``).
     """
 
     min: Optional[float]
@@ -70,6 +71,7 @@ class ParamInfo:
     default: Optional[Union[float, str]]
     unit: str
     doc: str
+    min_excluded: bool = False
 
 
 # path YAML dotted (come compaiono in axes.path e in spread.over) -> info
@@ -290,9 +292,15 @@ def bounds_phrase(info: ParamInfo) -> str:
     """``bounds [lo, hi] unit``, o la frase di chi bounds numerici non ne ha."""
     if info.min is None and info.max is None:
         return f"{info.unit} — nessun bound numerico"
-    lo = "-∞" if info.min is None else f"{info.min:g}"
-    hi = "∞" if info.max is None else f"{info.max:g}"
-    return f"bounds [{lo}, {hi}] {info.unit}"
+    return f"bounds {interval(info.min, info.max, info.min_excluded)} {info.unit}"
+
+
+def interval(lo: Optional[float], hi: Optional[float],
+             min_excluded: bool = False) -> str:
+    """``[0, 1]``, o ``(0, 1]`` se il minimo non e' ammesso."""
+    lo_s = "-∞" if lo is None else f"{lo:g}"
+    hi_s = "∞" if hi is None else f"{hi:g}"
+    return f"{'(' if min_excluded else '['}{lo_s}, {hi_s}]"
 
 
 # ---------------------------------------------------------------------------
@@ -439,6 +447,8 @@ def info_for(dotted: str, loop_unit: object = None,
     ``bounds._sample_fraction_bounds``): il tetto e' la fine del file, che in
     frazioni e' 1 qualunque sia la durata; il minimo resta 0, e per ``loop_dur``
     lo **diventa**, perche' i suoi 0.005 secondi in frazioni dipendono dal file.
+    Sono pero' piu' di zero su ogni file, quindi li' lo zero e' escluso
+    (``floor_excluded`` di granstudies, #106).
     ``pointer.start`` non ha tetto: oltre la fine l'engine rientra col modulo.
 
     ``range_unit`` e' la grafia della ``<param>_range_unit`` che governa la
@@ -454,7 +464,8 @@ def info_for(dotted: str, loop_unit: object = None,
     if dotted not in POSITION_PATHS or loop_unit != "normalized":
         return info
     return replace(info, min=0, max=None if dotted == "pointer.start" else 1,
-                   unit=NORMALIZED_POSITION_UNIT)
+                   unit=NORMALIZED_POSITION_UNIT,
+                   min_excluded=info.min is not None and info.min > 0)
 
 # ---------------------------------------------------------------------------
 # L'unita' della banda: ``<param>_range_unit`` (PGE #267).

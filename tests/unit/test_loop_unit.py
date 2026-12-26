@@ -260,10 +260,9 @@ def test_il_quick_fix_scrive_dentro_il_blocco_pointer():
         d.code for d in diagnostics.collect(doc2, model.build(doc2))}
 
 
-def test_su_un_pointer_in_forma_flow_il_fix_non_si_offre():
-    """``_insert_first_key`` scrive una riga sopra la prima chiave del blocco:
-    con la forma flow quella riga e' la riga del blocco stesso, e l'inserimento
-    finirebbe fuori — meglio nessun fix che un fix che rompe il documento."""
+def test_su_un_pointer_in_riga_il_fix_scrive_fra_le_graffe():
+    """Una riga nuova finirebbe fuori dal blocco: la chiave va prima delle
+    altre, sulla stessa riga."""
     from glls import actions
 
     uri = "file:///s.yml"
@@ -272,4 +271,13 @@ def test_su_un_pointer_in_forma_flow_il_fix_non_si_offre():
     ds = [d for d in diagnostics.collect(doc, model.build(doc))
           if d.code == codes.LOOP_UNIT_IMPLICITO]
     assert len(ds) == 1
-    assert actions.quickfixes(doc, uri, ds) == []
+    dopo = set()
+    for a in actions.quickfixes(doc, uri, ds):
+        (e,) = a.edit.changes[uri]
+        righe = text.splitlines(keepends=True)
+        r, c = e.range.start.line, e.range.start.character
+        assert e.range.end == e.range.start
+        righe[r] = righe[r][:c] + e.new_text + righe[r][c:]
+        dopo.add("".join(righe))
+    assert dopo == {text.replace("{start", "{loop_unit: %s, start" % u)
+                    for u in ("seconds", "normalized")}

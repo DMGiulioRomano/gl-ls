@@ -321,8 +321,8 @@ def _check_bounds_value(
     sostituisce (``EI.info_for``), perche' il fattore — la durata del file —
     non si conosce."""
     relative = units.range_relative and engine_path in EI.RANGE_UNIT_PATHS
-    b = EI.bounds_for(engine_path,
-                      EI.RANGE_UNIT_RELATIVE if relative else None, units.loop)
+    range_unit = EI.RANGE_UNIT_RELATIVE if relative else None
+    b = EI.bounds_for(engine_path, range_unit, units.loop)
     n = _num(v)
     if b is None or n is None:
         return False
@@ -349,12 +349,12 @@ def _check_bounds_value(
         note = EI.unit_note(n, units.grain)
         n = n * EI.grain_duration_factor(units.grain)
     lo, hi = b
-    if (lo is not None and n < lo) or (hi is not None and n > hi):
-        lo_s = "-∞" if lo is None else f"{lo:g}"
-        hi_s = "∞" if hi is None else f"{hi:g}"
+    escluso = EI.info_for(engine_path, units.loop, range_unit).min_excluded
+    if ((lo is not None and (n < lo or (escluso and n == lo)))
+            or (hi is not None and n > hi)):
         bag.add(path,
-                f"{label}: {n:g}{note} fuori bounds [{lo_s}, {hi_s}] "
-                f"per '{engine_path}'.",
+                f"{label}: {n:g}{note} fuori bounds "
+                f"{EI.interval(lo, hi, escluso)} per '{engine_path}'.",
                 code="out-of-bounds", prefer_value=True)
         return True
     return False
