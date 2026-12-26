@@ -60,10 +60,17 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   le variabili di `versions:`;
 - **forma compatta a cicli** (`[pattern, 1, n_reps, ...]`, il ventaglio
   asimmetrico ripetuto), ovunque il runtime la espanda: valore di `let:`, ma
-  anche `base`/`range` di banda e camminata e `drift.step`. `end_time` diverso
-  da 1 — che a runtime finisce in hold silenzioso — e punti del pattern a 3
-  elementi sono errore (`type` e' globale), `x%` fuori da [0, 100] e' un
-  warning;
+  anche `base`/`range` di banda e camminata e `drift.step`. Due vincoli sono
+  dello studio, e sono errori: `end_time` diverso da 1 e punti del pattern a 3
+  elementi (`type` e' globale). Gli altri sono quelli del motore, qui sotto;
+- **forma degli envelope** (PGE #211 e #288), con la stessa regola per i valori
+  di `base:` — ogni chiave che accetta un envelope, comprese `voices.*`,
+  `deviation_probability`, `maps.*` e la `curve` delle finestre — e per le
+  manopole qui sopra: `n_reps` intero >= 1, `end_time` finito e oltre l'istante
+  in cui il blocco comincia, `x%` in [0, 100] e mai all'indietro (ripetuta va
+  bene), punti piatti con x e y numeri (`true` non e' `1`), distribuzione
+  temporale nel registro e coi parametri costruibili, elemento non riconosciuto
+  in una lista, dict senza `points`. Sono errori: il motore non parte;
 - **BP group** (`[points, interp]`, la macrozona con interpolazione propria,
   PGE #64), in forma diretta e dentro un envelope misto: `interp` fuori da
   linear/cubic/step, gruppo con meno di 2 punti (nessun segmento interno),
@@ -210,6 +217,7 @@ src/glls/
 ├── merged.py       # il documento fuso per stream, con la provenienza
 ├── for_each.py     # forma degli assi esterni, path sul documento, etichette
 ├── engine_info.py  # superficie engine PGE (bounds, finestre, unita')
+├── envelope_form.py # forma degli envelope, come la giudica il motore
 ├── exprlang.py     # valutatore del nodo-expr (allineato a granstudies)
 ├── convert.py      # conversioni hz/s/bpm e riscala tempi (pure, testate)
 ├── diagnostics.py  # le regole del runtime come diagnostiche LSP
