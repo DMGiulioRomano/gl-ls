@@ -27,6 +27,10 @@ l'editor taceva su cio' che il parser dell'engine rifiuta con
 all'engine, che granstudies porta con se' (submodule + patch di
 ``VOLUME_MAX_DB``): e' sempre il runtime, guardato un livello piu' sotto.
 """
+import ast
+import re
+from pathlib import Path
+
 import pytest
 
 from glls import engine_info as EI
@@ -117,9 +121,9 @@ def test_i_bounds_coincidono_path_per_path():
 def test_le_grafie_di_registry_sono_ancora_quelle_del_runtime():
     """La divergenza dichiarata, resa eseguibile.
 
-    ``REGISTRY_SPELLINGS`` esiste perche' il runtime indicizza questi tre
-    parametri col nome del registry engine invece che con la chiave YAML.
-    Il giorno in cui li rinomina, questo test cade — ed e' il momento di
+    ``REGISTRY_SPELLINGS`` elenca i path che il runtime indicizza col nome del
+    registry engine invece che con la chiave YAML: erano tre, ora nessuno.
+    Il giorno in cui ne rinomina uno, questo test cade — ed e' il momento di
     togliere la voce dalla mappa, non di aggiornare il test."""
     assert set(EI.REGISTRY_SPELLINGS) <= set(gs_bounds.known_paths()), (
         "grafie di registry che il runtime non usa piu': togli la voce da "
@@ -137,12 +141,11 @@ def test_le_grafie_di_registry_sono_ancora_quelle_del_runtime():
 def test_il_runtime_legge_ancora_il_valore_dove_la_chiave_e_una_banda():
     """L'altra divergenza dichiarata, anch'essa eseguibile.
 
-    ``pointer.deviation`` e' indicizzato sul registry, quindi granstudies ne
-    legge i bounds del *valore*; la sola meta' dichiarabile in YAML e' la
-    banda ``offset_range``, i cui bounds sono ``min_range``/``max_range``. Il
-    runtime accetta cosi' una deviazione negativa che il suo stesso engine
-    rifiuta al parse — gl-ls no, e la differenza e' voluta. Il giorno in cui
-    granstudies legge lo slot giusto questo test cade: si toglie la voce da
+    ``RUNTIME_VALUE_FOR_RANGE`` elenca i path di cui granstudies legge i
+    bounds del *valore* dove in YAML si dichiara solo la banda. C'era
+    ``pointer.deviation``, che il runtime non indicizza piu'; ora nessuno. Il
+    giorno in cui per un path elencato granstudies legge lo slot giusto questo
+    test cade: si toglie la voce da
     ``RUNTIME_VALUE_FOR_RANGE``, non si aggiorna il test."""
     sr = gs_bounds.default_output_sr()
     for path in sorted(EI.RUNTIME_VALUE_FOR_RANGE):
@@ -329,11 +332,78 @@ def test_i_default_sono_quelli_degli_schema_engine():
 def test_i_due_path_del_blocco_voices_restano_fuori_dagli_schema():
     """``voices.num_voices`` e ``voices.scatter`` non hanno una
     ``ParameterSpec``: i loro default (1 e 0.0) vivono in
-    ``Stream._init_voice_manager``. Sono percio' gli unici due default che il
-    test sopra non copre, e vale la pena che il buco sia dichiarato invece che
-    dedotto dal fatto che nessuno protesta."""
+    ``pge.controllers.voices_controller.VoicesController`` (PGE #284). Sono
+    percio' gli unici due default che il test sopra non copre: li chiede al
+    controller il test qui sotto."""
     specs = _specs()
     assert "voices.num_voices" not in specs
     assert "voices.scatter" not in specs
     assert EI.PARAMS["voices.num_voices"].default == 1
     assert EI.PARAMS["voices.scatter"].default == 0.0
+
+
+@needs_runtime
+def test_i_default_di_voices_sono_quelli_del_controller():
+    """Il controller importa numpy, che gl-ls non ha fra le dipendenze: dove
+    manca, questo confronto si salta invece di cadere."""
+    pytest.importorskip("numpy", reason="VoicesController importa numpy")
+    from pge.controllers.voices_controller import (  # type: ignore
+        VoicesController,
+    )
+
+    voci = VoicesController({}, None)
+    assert EI.PARAMS["voices.num_voices"].default == voci.num_voices.value == 1
+    assert EI.PARAMS["voices.scatter"].default == voci.scatter.value == 0.0
+
+
+def _nomi(nodo: ast.stmt) -> set:
+    """I nomi che un'istruzione lascia nel suo modulo (o nella sua classe)."""
+    if isinstance(nodo, (ast.ClassDef, ast.FunctionDef)):
+        return {nodo.name}
+    if isinstance(nodo, (ast.Import, ast.ImportFrom)):
+        return {a.asname or a.name for a in nodo.names}
+    bersagli = (nodo.targets if isinstance(nodo, ast.Assign)
+                else [nodo.target] if isinstance(nodo, ast.AnnAssign) else [])
+    return {b.id for b in bersagli if isinstance(b, ast.Name)}
+
+
+def _esiste(indirizzo: str, src: Path) -> bool:
+    """``pge.a.b.C`` porta a un modulo o a un nome dentro un modulo.
+
+    Si legge il sorgente, non si importa: mezzo engine importa numpy, che
+    gl-ls non ha, e un modulo che non si riesce a importare non e' un modulo
+    che non c'e'."""
+    parti, qui = indirizzo.split("."), src
+    while parti and (qui / parti[0]).is_dir():
+        qui = qui / parti.pop(0)
+    modulo = qui / "__init__.py"
+    if parti and (qui / f"{parti[0]}.py").exists():
+        modulo = qui / f"{parti.pop(0)}.py"
+    if not parti:
+        return True
+    if not modulo.exists():
+        return False
+    corpo = ast.parse(modulo.read_text(encoding="utf-8")).body
+    for nome in parti:
+        trovati = [n for n in corpo if nome in _nomi(n)]
+        if not trovati:
+            return False
+        corpo = getattr(trovati[-1], "body", [])
+    return True
+
+
+@needs_runtime
+def test_gli_indirizzi_dell_engine_nei_commenti_esistono():
+    """Lo snapshot si riallinea a mano seguendo questi indirizzi: uno che non
+    c'e' piu' manda a cercare i numeri dove non sono (gl-ls #62)."""
+    import pge  # type: ignore  # in cammino da quando c'e' granstudies
+
+    src = Path(pge.__file__).parents[1]
+    morti = {
+        f"{sorgente.name}: {indirizzo}"
+        for sorgente in Path(EI.__file__).parent.glob("*.py")
+        for indirizzo in re.findall(r"``(pge(?:\.\w+)+)",
+                                    sorgente.read_text(encoding="utf-8"))
+        if not _esiste(indirizzo, src)
+    }
+    assert not morti, f"indirizzi che l'engine non ha piu': {sorted(morti)}"

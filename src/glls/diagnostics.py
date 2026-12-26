@@ -327,7 +327,7 @@ def _registry_spelling(bag: Bag, path: KeyPath, name: str, prefix: str,
                        fix_kind: str, prefer_value: bool = False) -> bool:
     """Il nome del parametro nel registry engine scritto dove va la chiave YAML.
 
-    Tre parametri hanno due grafie (``EI.REGISTRY_SPELLINGS``), e quella del
+    Tre parametri hanno due grafie (``EI.REGISTRY_NAMES``), e quella del
     registry non e' un sinonimo: l'override finisce in una chiave che l'engine
     non legge mai, quindi il render gira e il parametro resta al default.
     Nessuno dei due runtime protesta — il floor di ``grain.duration`` almeno
@@ -336,7 +336,7 @@ def _registry_spelling(bag: Bag, path: KeyPath, name: str, prefix: str,
 
     ``True`` se la diagnostica e' stata emessa (il chiamante non deve
     aggiungerne un'altra sullo stesso posto)."""
-    vero = EI.REGISTRY_SPELLINGS.get(name)
+    vero = EI.REGISTRY_NAMES.get(name)
     if vero is None:
         return False
     bag.add(path,

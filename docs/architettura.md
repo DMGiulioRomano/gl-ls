@@ -74,17 +74,15 @@ Tre strati, tutti puri e testabili senza LSP:
   nessun runtime protesta. E' l'unico errore di questa famiglia che sia
   *muto*, quindi ha un codice suo (`registry-spelling`) invece di nascondersi
   dietro `unknown-path`, che invita a cercare un refuso. La mappa vive in
-  `engine_info.REGISTRY_SPELLINGS` e la verifica incrociata la tiene onesta:
-  il giorno in cui granstudies impara la chiave YAML, il test cade e la voce
-  si toglie.
-  La stessa divergenza ha una seconda meta', sui numeri:
-  indicizzando `pointer.deviation` sul registry, granstudies ne legge i bounds
-  del *valore*, ma il valore una chiave YAML non ce l'ha
-  (`yaml_path='_dummy_fixed_zero_'`) — la sola meta' dichiarabile e' la banda
-  `offset_range`, che vive in `[0, 1]` e non in `[-1, 1]`. Il runtime accetta
-  quindi una deviazione negativa che il suo stesso engine rifiuta al parse;
-  gl-ls no. Anche questa e' dichiarata (`engine_info.RUNTIME_VALUE_FOR_RANGE`)
-  e asserita, con la stessa regola: quando cade, si toglie la voce.
+  `engine_info.REGISTRY_NAMES`.
+  Le divergenze dal runtime sono un'altra cosa, e stanno in due tabelle che la
+  verifica incrociata tiene oneste: `engine_info.REGISTRY_SPELLINGS` (path che
+  granstudies indicizza col nome di registry) e
+  `engine_info.RUNTIME_VALUE_FOR_RANGE` (path di cui legge i bounds del valore
+  dove la chiave YAML e' una banda). Oggi sono vuote: granstudies indicizza
+  `voices.num_voices` e `voices.scatter`, e non conosce piu'
+  `pointer.deviation`. La diagnostica resta, perche' un asse su `num_voices`
+  passa ancora il suo parse senza un errore.
 - **Ricalcoli come code action con TextEdit**, non come comandi custom: cosi'
   funzionano in ogni client senza supporto speciale (`workspace/applyEdit`
   non serve, l'edit viaggia nella risposta).

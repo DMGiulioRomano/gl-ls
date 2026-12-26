@@ -42,11 +42,11 @@ def test_la_chiave_privata_e_i_figli_non_sono_segnalati():
 def test_il_valore_riusato_via_alias_arriva_dove_e_letto():
     """Il magazzino non e' validato, ma cio' che l'alias porta in ``axes:``
     si': il fuori-bounds resta un errore, sul punto d'uso."""
-    text = ("_assi:\n  dens: &ax_dens [10, 9000]\n"
+    text = ("_assi:\n  dens: &ax_dens [10, 0.001]\n"
             + BASE.replace("values: [10, 30]", "values: *ax_dens"))
     got = [d for d in diags_of(text) if d.code == "out-of-bounds"]
     assert len(got) == 1
-    assert "9000" in got[0].message
+    assert "0.001" in got[0].message
 
 
 def test_il_contesto_del_sottoalbero_privato_e_aperto():

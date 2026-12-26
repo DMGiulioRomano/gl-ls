@@ -17,7 +17,7 @@ bounds dinamici sono fuori portata: vedi "Limiti noti" in
 Le chiavi di ``PARAMS`` sono **path YAML**, non nomi del registry engine: e'
 la sola grafia che l'engine legge davvero, ed e' quella che un ``path:`` di
 ``axes``/``spread.over`` deve avere. Dove le due grafie divergono, la seconda
-non e' un sinonimo ma un errore muto — vedi ``REGISTRY_SPELLINGS``.
+non e' un sinonimo ma un errore muto — vedi ``REGISTRY_NAMES``.
 
 Un bound qui dentro non e' dell'engine ma di *granulation-studies*, che lo
 alza (``VOLUME_MAX_DB``): il runtime che valida questi ``study.yml`` e' quello,
@@ -58,7 +58,8 @@ class ParamInfo:
 
     ``min``/``max`` a ``None`` insieme dicono *nessun bound numerico*: il
     parametro non e' un numero (``grain.envelope`` e' un nome di finestra).
-    ``max`` da solo a ``None`` e' il bound dinamico dell'engine (``loop_*``,
+    ``max`` da solo a ``None`` e' un tetto che qui non si puo' dire: o non c'e'
+    (``density``, PGE #272), o e' il bound dinamico dell'engine (``loop_*``,
     limitati alla durata del sample). ``default`` a ``None`` e' l'assenza di
     default engine, cioe' il baseline obbligatorio in un asse; puo' anche non
     essere un numero, per gli stessi parametri senza bounds.
@@ -73,9 +74,10 @@ class ParamInfo:
 
 # path YAML dotted (come compaiono in axes.path e in spread.over) -> info
 PARAMS: Dict[str, ParamInfo] = {
-    "density": ParamInfo(0.01, 4000, None, "grani/s",
+    "density": ParamInfo(0.01, None, None, "grani/s",
         "Frequenza di emissione dei grani. L'unica altezza del sistema: sotto "
-        "~20 Hz ritmo, sopra pitch, in mezzo flutter."),
+        "~20 Hz ritmo, sopra pitch, in mezzo flutter. Ha un pavimento e "
+        "nessun tetto (PGE #272)."),
     "fill_factor": ParamInfo(0.001, 50, 2.0, "adimensionale",
         "density = fill_factor / grain.duration; ha priorita' su density."),
     "distribution": ParamInfo(0, 1, 0.0, "0..1",
@@ -287,39 +289,41 @@ def bounds_phrase(info: ParamInfo) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Grafie di *registry* che non sono chiavi YAML.
+# Nomi di *registry* che non sono chiavi YAML.
 #
-# ``granstudies.bounds`` indicizza i bounds col nome che il parametro ha nel
-# registry dell'engine (``GRANULAR_PARAMETERS``), e per tre parametri quel
-# nome non coincide con la chiave dove il valore va scritto nello stream:
+# Per tre parametri il nome nel registry dell'engine (``GRANULAR_PARAMETERS``)
+# non coincide con la chiave dove il valore va scritto nello stream:
 # ``num_voices``/``scatter`` vivono dentro il blocco ``voices:``
-# (``pge.core.stream._init_voice_manager``), e ``pointer_deviation`` non ha
-# affatto una chiave propria — si dichiara come ``offset_range`` dentro
-# ``pointer:`` (``POINTER_PARAMETER_SCHEMA``, ``range_path='offset_range'``).
+# (``pge.controllers.voices_controller.VoicesController``), e
+# ``pointer_deviation`` non ha affatto una chiave propria — si dichiara come
+# ``offset_range`` dentro ``pointer:`` (``POINTER_PARAMETER_SCHEMA``,
+# ``range_path='offset_range'``).
 #
-# Scritte come path in ``axes``/``spread.over`` producono un override che
+# Scritti come path in ``axes``/``spread.over`` producono un override che
 # atterra dove l'engine non guarda: nessuno dei due runtime protesta, il
 # render gira, e il parametro resta al default. E' il caso peggiore — muto —
-# quindi qui ha una diagnostica sua invece del generico ``unknown-path``.
-REGISTRY_SPELLINGS: Dict[str, str] = {
+# quindi qui ha una diagnostica sua (``registry-spelling``) invece del
+# generico ``unknown-path``.
+REGISTRY_NAMES: Dict[str, str] = {
     "num_voices": "voices.num_voices",
     "scatter": "voices.scatter",
     "pointer.deviation": "pointer.offset_range",
 }
 
-# Seconda meta' della stessa divergenza, sui *numeri* invece che sul nome.
-# Indicizzando ``pointer.deviation`` sul registry, granstudies ne legge
-# ``min_val``/``max_val`` — i bounds del **valore**, che pero' una chiave YAML
-# non ce l'ha (``yaml_path='_dummy_fixed_zero_'``). L'unica meta' dichiarabile
-# e' la banda ``pointer.offset_range``, e i suoi bounds sono
-# ``min_range``/``max_range``: [0, 1], non [-1, 1]. Il runtime accetta quindi
-# una deviazione negativa che il suo stesso engine rifiuta al parse.
+# ---------------------------------------------------------------------------
+# Divergenze dichiarate fra i path di ``granstudies.bounds`` e quelli di qui.
 #
-# Dichiarata qui, e non nascosta in un `!=` del test, per la stessa ragione di
-# ``REGISTRY_SPELLINGS``: il giorno in cui granstudies legge lo slot giusto la
-# verifica cade, e la voce si toglie da qui.
-RUNTIME_VALUE_FOR_RANGE = frozenset({"pointer.deviation"})
+# Oggi nessuna, e la verifica incrociata pretende che resti cosi'. Fino a
+# granulation-studies 42c16f6 il runtime indicizzava i tre parametri qui sopra
+# col nome del registry, e di ``pointer.deviation`` leggeva i bounds del
+# valore, [-1, 1], invece di quelli della banda, [0, 1]. Ora usa le chiavi
+# YAML, e ``pointer.deviation`` non lo indicizza piu'.
 
+#: path del runtime -> chiave YAML, dove le due grafie divergono.
+REGISTRY_SPELLINGS: Dict[str, str] = {}
+
+#: path di cui il runtime legge i bounds del valore dove la chiave e' una banda.
+RUNTIME_VALUE_FOR_RANGE: frozenset = frozenset()
 
 # ---------------------------------------------------------------------------
 # Finestre grain.envelope

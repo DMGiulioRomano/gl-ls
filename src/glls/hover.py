@@ -300,11 +300,14 @@ def _hover_engine_string(doc: Document, bpath: KeyPath, rest: KeyPath,
         return None
     if dotted not in EX.EXPRESSION_FIELDS:
         return None
-    if EX.load_time_constant(value):
-        return (f"**costante** — `{value.strip()}` legge solo nomi che il "
-                "caricamento conosce: il motore la valuta una volta, prima "
-                "dei grani.")
     c = EX.compile_expression(value, _map_variables(merged))
+    # Costante per due strade: la valuta il caricamento, o la compila
+    # l'interprete senza trovarci variabili (``(sqrt(2))``), e da PGE #319 il
+    # motore ne fa un numero prima dei grani.
+    if EX.load_time_constant(value) or (c.ok and not c.names):
+        return (f"**costante** — `{value.strip()}` non legge nessuna mappa ne' "
+                "`t`: il motore la calcola una volta, al caricamento, e la "
+                "controlla come un numero scritto a mano.")
     lines = [f"**espressione del motore** su `{dotted}`, valutata **a ogni "
              "grano** (non e' un nodo-expr dello studio: attraversa lo studio "
              "intatta)."]

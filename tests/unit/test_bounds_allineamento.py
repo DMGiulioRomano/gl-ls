@@ -122,12 +122,28 @@ def test_asse_in_campioni_dal_primo_pulito():
 # --- 2. i nomi del registry non sono chiavi YAML ----------------------------
 
 
-def test_la_mappa_delle_grafie_di_registry():
-    assert EI.REGISTRY_SPELLINGS == {
+def test_la_mappa_dei_nomi_di_registry():
+    assert EI.REGISTRY_NAMES == {
         "num_voices": "voices.num_voices",
         "scatter": "voices.scatter",
         "pointer.deviation": "pointer.offset_range",
     }
+
+
+def test_un_nome_di_registry_e_quello_da_cui_vengono_i_bounds():
+    # la diagnostica dice «e' il nome del parametro nel registry»: lo stesso
+    # che ``ORIGINS`` confronta con l'engine, riga per riga
+    for name, vero in EI.REGISTRY_NAMES.items():
+        origin = EI.ORIGINS[vero]
+        assert (origin.kind, origin.name) == (
+            "registry", name.replace(".", "_")), name
+
+
+def test_nessuna_divergenza_aperta_col_runtime():
+    # granstudies indicizza ora le chiavi YAML (42c16f6). La diagnostica
+    # resta: un asse su ``num_voices`` passa ancora muto il suo parse
+    assert EI.REGISTRY_SPELLINGS == {}
+    assert EI.RUNTIME_VALUE_FOR_RANGE == frozenset()
 
 
 def test_path_esplicito_col_nome_di_registry():
@@ -155,7 +171,7 @@ def test_pointer_deviation_e_il_nome_di_registry_di_offset_range():
 
 
 def test_le_chiavi_yaml_vere_sono_pulite():
-    for path in EI.REGISTRY_SPELLINGS.values():
+    for path in EI.REGISTRY_NAMES.values():
         text = _axis(f"  a:\n    path: {path}\n    baseline: 0\n"
                      "    values: [0, 1]\n")
         cs = codes(text)
@@ -165,7 +181,7 @@ def test_le_chiavi_yaml_vere_sono_pulite():
 
 def test_una_grafia_di_registry_non_e_un_path_noto():
     # non entra da nessuna porta: ne' PARAMS ne' known_paths
-    for name in EI.REGISTRY_SPELLINGS:
+    for name in EI.REGISTRY_NAMES:
         assert name not in EI.PARAMS
         assert name not in EI.known_paths()
 
@@ -269,3 +285,48 @@ def test_una_banda_di_deviazione_negativa_non_passa_muta():
                         "  sample: corpus.wav\n"
                         "  pointer:\n    offset_range: -0.5\n")
     assert "out-of-bounds" in codes(text)
+
+
+# --- 4. density non ha tetto (PGE #272, gl-ls #51) --------------------------
+#
+# ``density.max_val`` e' ``None``: il tetto a 4000 tagliava in silenzio il
+# quoziente ``fill_factor / grain.duration``, e il motore l'ha tolto. Resta il
+# pavimento, la guardia contro la divisione in ``1.0 / density``.
+
+
+def _density(value):
+    return BASE.replace("base:\n", f"base:\n  density: {value}\n").replace(
+        "  density:\n    baseline: 20\n    values: [10, 30]\n",
+        "  volume:\n    baseline: -6\n    values: [-12, -6]\n")
+
+
+def _density_axis(values):
+    return BASE.replace("values: [10, 30]", f"values: {values}")
+
+
+def test_density_ha_un_pavimento_e_nessun_tetto():
+    assert EI.bounds_for("density") == (0.01, None)
+
+
+def test_una_density_sopra_i_4000_non_e_fuori_bounds():
+    for text in (_density(10000), _density("[[0, 20], [6, 10000]]"),
+                 _density_axis("[5, 99999]")):
+        assert "out-of-bounds" not in codes(text), text
+
+
+def test_il_pavimento_di_density_resta():
+    for text in (_density(0.001), _density("[[0, 20], [6, 0]]"),
+                 _density_axis("[5, 0]")):
+        d = next(d for d in diags_of(text) if d.code == "out-of-bounds")
+        assert "0.01" in d.message
+        assert "4000" not in d.message
+
+
+def test_l_hover_di_density_non_dichiara_un_tetto():
+    text = _density(10000)
+    doc = yamlpos.parse(text)
+    row = text.splitlines().index("  density: 10000")
+    for col in (3, 12):     # sulla chiave, sul valore
+        v = hover.hover(doc, model.build(doc), row, col).contents.value
+        assert "4000" not in v
+        assert "[0.01, ∞]" in v

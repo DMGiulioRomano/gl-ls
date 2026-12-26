@@ -481,9 +481,9 @@ _ENGINE_STREAM_KEYS = [
     _k("clip_strategy", "Filtro grain out-of-bounds: `overflow_margin` "
                         "(default) | `passthrough`.", values=EI.CLIP_STRATEGIES),
     _k("clip_margin", "Tolleranza in secondi per la coda dei grain (default 0)."),
-    _k("density", "Grani al secondo (scalare o envelope). Bounds [0.01, 4000]. "
-                  "Mutuamente esclusivo con `fill_factor` (che ha priorita'); "
-                  "con `grain.iot` e' un errore dell'engine."),
+    _k("density", "Grani al secondo (scalare o envelope). Minimo 0.01, nessun "
+                  "tetto. Mutuamente esclusivo con `fill_factor` (che ha "
+                  "priorita'); con `grain.iot` e' un errore dell'engine."),
     _k("fill_factor", "density = fill_factor / grain.duration. Bounds [0.001, 50]."),
     _k("distribution", "Modello Truax: 0 = sincrono, 1 = asincrono; blend lineare. "
                        "Scalare o envelope. Non e' `distribution_mode`, che e' "
