@@ -332,6 +332,35 @@ def test_hover_di_un_espressione_dice_le_mappe_e_il_loro_intervallo():
     assert "a ogni grano" in v and "-0.39" in v and "-1.3" in v
 
 
+@pytest.mark.parametrize("espressione", [
+    "(10*10)", "(1/0)",                     # le valuta il caricamento
+    "(sqrt(2))", "(sqrt(10000))", "(sin(pi) + clip(3, 0, 1))",  # l'interprete
+])
+@pytest.mark.parametrize("maps", ["", "  maps:\n    m1: {type: logistic, r: 3.5}\n"])
+def test_hover_di_una_costante_non_dice_a_ogni_grano(espressione, maps):
+    """Un'espressione che non legge ne' una mappa ne' ``t`` vale un numero solo,
+    e il motore la calcola al caricamento (PGE #319), chiunque la valuti."""
+    text = HEAD + maps + f"  volume: {espressione}\n" + TAIL
+    v = _hover_at(text, "volume: (", "(", 1).contents.value
+    assert "**costante**" in v and "al caricamento" in v
+    assert "ogni grano" not in v
+
+
+@pytest.mark.parametrize("espressione", ["(sqrt(t))", "(100 + 0*t)", "(sqrt(m1))"])
+def test_hover_di_cio_che_legge_una_mappa_o_t_resta_a_ogni_grano(espressione):
+    """Conta che cosa l'espressione legge, non quanto varia."""
+    text = (HEAD + "  maps:\n    m1: {type: logistic, r: 3.5}\n"
+            f"  volume: {espressione}\n" + TAIL)
+    v = _hover_at(text, "volume: (", "(", 1).contents.value
+    assert "a ogni grano" in v and "costante" not in v
+
+
+def test_hover_di_un_espressione_che_non_compila_non_la_dice_costante():
+    text = HEAD + "  volume: (sqrt(2) + ignoto)\n" + TAIL
+    v = _hover_at(text, "volume: (", "(", 1).contents.value
+    assert "costante" not in v
+
+
 def test_hover_del_tipo_di_una_mappa():
     text = HEAD + "  maps:\n    m1:\n      type: sine\n      r: 2\n" + TAIL
     h = _hover_at(text, "type: sine", "sine", 1)
