@@ -1,8 +1,8 @@
 # Ricostruzione della *forma* dello study.yml dello studio 001-41 (gl-ls #48):
 # le scritture che producevano gli 11 falsi positivi, non i numeri dello
 # studio. Blocco privato `_assi:` riusato via alias, `distribution_mode` nel
-# base, `for_each:` con la chiave riservata `coppia` e quattro assi esterni
-# che sono path puntati dentro il documento.
+# base, `for_each:` con un asse a stati nominati (`coppia`, un nome libero) e
+# quattro assi a manopola singola, che sono path puntati dentro il documento.
 study_id: s001_41
 title: "001-41"
 seed: 41

@@ -488,6 +488,8 @@ base:
   duration: 20
   sample: corpus.wav
   distribution_mode: gaussian
+  pitch:
+    semitones: 0
   pointer:
     loop_unit: normalized
     loop_start: 0.1

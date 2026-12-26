@@ -8,6 +8,7 @@ vengono materializzati da ``actions.py``.
 """
 from __future__ import annotations
 
+import copy
 import difflib
 import itertools
 import math
@@ -17,7 +18,7 @@ from lsprotocol import types
 
 from . import engine_info as EI
 from .convert import as_num as _num
-from . import codes, engine_expr as EX, exprlang, schema
+from . import codes, engine_expr as EX, exprlang, for_each as FE, schema
 from .model import (
     AXES_RESERVED,
     GEN_MARKERS,
@@ -3040,78 +3041,334 @@ def _unknown_segment(m: StudyModel, base: KeyPath, parts: List[str]
 
 
 # ---------------------------------------------------------------------------
-# ``for_each:``: una cartella per combinazione (gl-ls #48)
+# ``for_each:``: una cartella per combinazione (gl-ls #48, #57)
 
 
 def _check_for_each(bag: Bag, doc: Document, m: StudyModel) -> None:
     """Il blocco ``for_each:`` (granstudies ``for_each.py``).
 
-    ``coppia`` e' riservata — i suoi stati sono patch sul documento, e il
-    contenuto di una patch non si giudica qui. Ogni altra chiave e' un asse
-    esterno il cui nome **e' un path puntato dentro il documento**: si valida
-    come tale, segmento per segmento nel contesto della forma annidata, non
-    come un nome d'asse — l'errore dell'issue era proprio il contrario, 11
-    falsi ``unknown-key`` su path giusti letti come chiavi del ``root``.
+    Nessuna chiave e' riservata: la forma di un asse la dice il **valore**
+    (``for_each.axis_form``). Una lista o un generatore e' una manopola
+    singola, e allora la chiave e' un path puntato nel documento; un dict senza
+    marcatori e' un asse a stati nominati, la chiave e' un nome libero e i path
+    sono quelli dentro gli stati.
 
-    I valori di un path che e' un parametro engine noto (``base.<path>``) si
-    confrontano coi suoi bounds, come ogni altro valore che finisce li'. Solo i
-    numeri nudi di una lista: la forma dei valori di un asse esterno e' del
-    runtime, e cio' che non e' un numero non si indovina."""
-    fpath: KeyPath = ("for_each",)
+    I path si seguono sul documento vero, con la regola di ``_set_path``
+    (``for_each.assign``), non sullo schema: ``stack.seed`` e' una chiave del
+    linguaggio, ma senza un blocco ``stack:`` la patch si ferma. Lo schema
+    parla dopo, e solo della foglia che la patch **crea**: il runtime la lascia
+    passare qualunque nome abbia, e un refuso li' non muove niente in silenzio.
+    Per questo e' un warning, mentre cio' che il runtime rifiuta e' un errore.
+
+    Ogni stato si applica da solo: due assi che si toccano sono gia' un errore
+    (``_for_each_collisions``), quindi nessun asse puo' preparare la sezione
+    di cui un altro ha bisogno."""
+    fpath: KeyPath = (FE.BLOCK,)
     block = doc.get(fpath)
     if block is None:
         return
-    if not isinstance(block, dict):
+    if not isinstance(block, dict) or not block:
         bag.add(fpath,
-                "'for_each' e' un mapping: 'coppia' (riservata, stati come "
-                "patch sul documento) e assi esterni con nome = path puntato "
-                "nel documento (es. 'base.pitch.range: [0, 1]').",
+                "'for_each' e' un mapping di assi non vuoto, uno per riga: "
+                "'base.distribution: [0, 0.5, 1]' (la chiave e' il path da "
+                "patchare) oppure 'griglia: {fitta: {<path>: <valore>}}' (nome "
+                "libero, stati nominati). Senza assi, togli il blocco.",
                 code="for-each-type")
         return
-    grain_unit = _grain_unit(doc, ("base",))
-    range_relative = _range_relative(doc, ("base",))
-    for key, val in block.items():
-        if not isinstance(key, str) or key in schema.FOR_EACH_RESERVED:
+    # (asse, etichetta nella cartella, path che tocca)
+    parsed: List[Tuple[str, str, List[Tuple[KeyPath, str]]]] = []
+    for name, cfg in block.items():
+        kp = fpath + (name,)
+        if not isinstance(name, str):
+            bag.add(_fe_anchor(doc, kp), _fe_not_a_string(name, "il nome dell'asse"),
+                    code="for-each-path")
             continue
-        kp = fpath + (key,)
-        if not all(key.split(".")):
-            bag.add(kp, f"for_each: '{key}' non e' un path del documento "
-                    "(segmento vuoto).", code="for-each-path")
-            continue
-        parts, amb = _dotted_key_parts(m, key)
-        if amb is not None:
-            _report_ambiguous_axis(bag, kp, key, amb)
-            continue
-        problem = _unknown_segment(m, (), parts)
-        if problem is not None:
-            seg, ctx, fixed = problem
-            # dimenticare ``base.`` e' l'errore piu' probabile: il nome e' un
-            # parametro engine, ma nel documento vive dentro ``base:``
-            if seg == parts[0] and _unknown_segment(m, ("base",), parts) is None:
-                fixed = f"base.{key}"
-            extra = f" Forse intendevi '{fixed}'?" if fixed else ""
+        estranee, bundle = FE.generator_named_states(cfg)
+        if estranee or bundle:
+            problema = (f"ma ha anche {estranee}, che un generatore non conosce"
+                        if estranee else
+                        f"ma {bundle} vale un dict di override, cioe' uno stato")
             bag.add(kp,
-                    f"for_each: '{key}' non e' un path del documento — il "
-                    f"segmento '{seg}' non e' previsto nel contesto "
-                    f"'{ctx}'.{extra} Ogni chiave di 'for_each' diversa da "
-                    "'coppia' e' un path puntato dentro il documento (es. "
-                    "'base.pitch.range'), non un nome d'asse.",
-                    code="for-each-path",
-                    data={"fix": {"kind": "rename", "new": fixed}} if fixed else None)
+                    f"for_each: l'asse '{name}' e' letto come generatore (c'e' "
+                    f"una chiave fra {' | '.join(GEN_MARKERS)}) {problema}. In un "
+                    "asse a stati nominati nessuno stato puo' chiamarsi "
+                    f"{' | '.join(GEN_MARKERS)}: rinominalo.",
+                    code="for-each-state")
             continue
-        if _for_each_dead_target(bag, m, kp, key, parts):
+        form = FE.axis_form(cfg)
+        if form == "invalid":
+            bag.add(kp,
+                    f"for_each: l'asse '{name}' dev'essere una lista, un "
+                    "generatore (values | ramp | banda) o un dict di stati "
+                    "nominati.", code="for-each-type")
             continue
-        dotted = key[len("base."):] if key.startswith("base.") else None
-        if dotted not in EI.PARAMS:
-            continue
-        values = val.get("values") if isinstance(val, dict) else val
-        if not isinstance(values, list):
-            continue
-        vpath = kp + (("values",) if isinstance(val, dict) else ())
+        if form == "knob":
+            parsed.append((name, FE.axis_label(name),
+                           [(kp, name)] if _fe_knob(bag, doc, m, kp, name, cfg)
+                           else []))
+        else:
+            parsed.append((name, FE.slug(name),
+                           _fe_states(bag, doc, m, kp, name, cfg)))
+    _for_each_collisions(bag, parsed)
+
+
+def _fe_anchor(doc: Document, kp: KeyPath) -> KeyPath:
+    """Dove sta ``kp`` nel testo. Le posizioni indicizzano le chiavi com'erano
+    scritte, i dati come le ha lette YAML: ``1:`` e' ``"1"`` di la' e ``1`` di
+    qua. Se neanche il testo si ritrova (``on:`` e' ``True``), il blocco."""
+    for cand in (kp, kp[:1] + tuple(k if isinstance(k, str) else str(k)
+                                    for k in kp[1:])):
+        if doc.entry(cand) is not None:
+            return cand
+    return _fe_anchor(doc, kp[:-1]) if len(kp) > 1 else kp
+
+
+def _fe_not_a_string(name: Any, cosa: str) -> str:
+    return (f"for_each: {cosa} {name!r} non e' una stringa (YAML l'ha letto come "
+            f"{type(name).__name__}): scrivilo fra virgolette.")
+
+
+def _fe_knob(bag: Bag, doc: Document, m: StudyModel, kp: KeyPath, name: str,
+             cfg: Any) -> bool:
+    """Un asse a manopola singola: i valori, il path, i bounds. ``True`` se il
+    path e' una stringa ben formata, cioe' se partecipa alle collisioni."""
+    if not _fe_segments(bag, kp, name, "for_each"):
+        return False
+    values, vpath = (cfg, kp) if isinstance(cfg, list) else (
+        cfg.get("values"), kp + ("values",))
+    problem = _fe_values_problem(name, cfg, values)
+    if problem is not None:
+        bag.add(kp, f"for_each: l'asse '{name}' {problem}", code="for-each-values")
+        return True
+    if isinstance(values, list):
+        _fe_twins(bag, name, [(vpath + (i,), FE.value_label(v), repr(v))
+                              for i, v in enumerate(values)])
+    patched = _fe_document(doc)
+    # i valori di una manopola sono scalari: uno vale l'altro per dire se la
+    # patch regge
+    sample = values[0] if isinstance(values, list) else 0.0
+    if not _fe_patch(bag, m, kp, name, sample, patched, "for_each"):
+        return True
+    _fe_second_generator(bag, doc, m, kp, name, patched, "for_each")
+    dotted = name[len("base."):] if name.startswith("base.") else None
+    if dotted in EI.PARAMS and isinstance(values, list):
+        grain_unit = _grain_unit(doc, ("base",))
+        range_relative = _range_relative(doc, ("base",))
         for i, v in enumerate(values):
             _check_bounds_value(bag, vpath + (i,), dotted, v,
-                                f"for_each['{key}'][{i}]", grain_unit=grain_unit,
+                                f"for_each['{name}'][{i}]", grain_unit=grain_unit,
                                 range_relative=range_relative)
+    return True
+
+
+def _fe_values_problem(name: str, cfg: Any, values: Any) -> Optional[str]:
+    """Perche' i valori di una manopola non diventano nomi di cartella."""
+    if isinstance(cfg, dict):
+        markers = [mk for mk in GEN_MARKERS if mk in cfg]
+        if len(markers) > 1:
+            return (f"ha piu' generatori {markers}: ne serve uno fra "
+                    f"{' | '.join(GEN_MARKERS)}.")
+        if markers == ["ramp"]:
+            r = cfg["ramp"]
+            missing = [k for k in ("start", "stop", "step")
+                       if not isinstance(r, dict) or k not in r]
+            return (f"ha una 'ramp' incompleta: manca {missing}."
+                    if missing else None)
+        if markers == ["base"]:
+            return (None if "n" in cfg else
+                    "ha una banda senza 'n': qui i valori si contano, e nessuna "
+                    "camminata-X lo fa al posto suo.")
+        if not isinstance(values, list):
+            return (f"vuole una lista in 'values' (trovato {values!r}), anche "
+                    f"per un valore solo: 'values: [{values}]'.")
+    if not values:
+        return "non produce nessun valore."
+    for v in values:
+        if isinstance(v, float) and not math.isfinite(v):
+            return f"ha un valore non finito ({v!r})."
+        if isinstance(v, (list, dict)):
+            return ("ha un valore non scalare, che non puo' diventare un nome di "
+                    "cartella. Dagli un nome tu, con un asse a stati nominati: "
+                    f"'{FE.axis_label(name)}: {{rada: {{{name}: [...]}}}}'.")
+    return None
+
+
+def _fe_states(bag: Bag, doc: Document, m: StudyModel, kp: KeyPath, name: str,
+               cfg: Dict[Any, Any]) -> List[Tuple[KeyPath, str]]:
+    """Gli stati di un asse, ognuno applicato a una copia del documento.
+    Ritorna i path che l'asse tocca."""
+    touched: List[Tuple[KeyPath, str]] = []
+    _fe_twins(bag, name, [(kp + (stato,), FE.slug(str(stato)), f"'{stato}'")
+                          for stato in cfg])
+    for stato, bundle in cfg.items():
+        skp = kp + (stato,)
+        dove = f"for_each: asse '{name}', stato '{stato}'"
+        if not isinstance(bundle, dict):
+            bag.add(_fe_anchor(doc, skp),
+                    f"{dove}: uno stato e' un bundle di override '{{path "
+                    f"puntato: valore}}', es. '{stato}: {{base.distribution: "
+                    "0.5}'. Vuoto ({}) e' lecito: e' lo stato che non tocca "
+                    "niente.", code="for-each-state")
+            continue
+        patched = _fe_document(doc)
+        for path, value in bundle.items():
+            pkp = _fe_anchor(doc, skp + (path,))
+            if not isinstance(path, str):
+                bag.add(pkp, _fe_not_a_string(path, "il path"),
+                        code="for-each-path")
+                continue
+            if not _fe_segments(bag, pkp, path, dove):
+                continue
+            touched.append((pkp, path))
+            if _fe_patch(bag, m, pkp, path, value, patched, dove):
+                _fe_second_generator(bag, doc, m, pkp, path, patched, dove)
+    return touched
+
+
+def _fe_document(doc: Document) -> Dict[str, Any]:
+    """Una copia del documento senza ``for_each:``, su cui provare le patch."""
+    return copy.deepcopy({k: v for k, v in doc.data.items() if k != FE.BLOCK})
+
+
+def _fe_segments(bag: Bag, kp: KeyPath, path: str, dove: str) -> bool:
+    if all(path.split(".")):
+        return True
+    bag.add(kp, f"{dove}: '{path}' non e' un path del documento (segmento "
+            "vuoto, un punto di troppo).", code="for-each-path")
+    return False
+
+
+def _fe_patch(bag: Bag, m: StudyModel, kp: KeyPath, path: str, value: Any,
+              patched: Dict[str, Any], dove: str) -> bool:
+    """Applica una patch a ``patched`` e dice cosa non va. ``True`` se ha
+    scritto in un posto che qualcuno legge."""
+    got = FE.assign(patched, path, value)
+    if got.problem == "ambiguous":
+        bag.add(kp,
+                f"{dove}: il path '{path}' e' ambiguo, "
+                f"{'sotto ' + repr(got.where) if got.where else 'alla radice'} la "
+                f"chiave puo' essere {' o '.join(repr(n) for n in got.names)}. "
+                "Rinomina una delle due, o assegna l'intero sotto-albero dal "
+                "livello sopra.", code="ambiguous-axis")
+        return False
+    if got.problem == "scalar":
+        bag.add(kp, f"{dove}: il path '{path}' scende dentro '{got.where}', che "
+                "nel documento non e' un mapping.", code="for-each-path")
+        return False
+    if got.problem == "section":
+        bag.add(kp,
+                f"{dove}: '{path}' e' una sezione del documento e il valore "
+                f"{value!r} non e' un dict: la patch la cancellerebbe. Il path di "
+                f"una manopola scende dentro la sezione ('{path}.<chiave>').",
+                code="for-each-path")
+        return False
+    if not got.problem and not got.created:
+        # la chiave c'e' gia' nel documento: se non va, l'ha gia' detto la
+        # diagnostica di quella riga
+        return not _for_each_dead_target(bag, m, kp, path, list(got.keys), dove)
+    parts = list(got.keys) if got.created else _dotted_key_parts(m, path)[0]
+    if got.created and _for_each_dead_target(bag, m, kp, path, parts, dove):
+        return False
+    unknown = _unknown_segment(m, (), parts)
+    if unknown is None:
+        if got.created:
+            return True
+        bag.add(kp,
+                f"{dove}: il path '{path}' non esiste nel documento: manca "
+                f"'{got.where}'. Una patch crea una chiave, non la sezione che "
+                f"la contiene: dichiara '{got.where}' nel documento, o assegnala "
+                "intera con un dict in uno stato.",
+                code="for-each-path")
+        return False
+    seg, ctx, fixed = unknown
+    # dimenticare ``base.`` e' l'errore piu' probabile: il nome e' un
+    # parametro engine, ma nel documento vive dentro ``base:``
+    if seg == parts[0] and _unknown_segment(m, ("base",), path.split(".")) is None:
+        fixed = f"base.{path}"
+    extra = f" Forse intendevi '{fixed}'?" if fixed else ""
+    esito = ("la patch scriverebbe una chiave che nessuno legge, e le "
+             "combinazioni uscirebbero identiche" if got.created
+             else f"'{got.where}' non c'e'")
+    bag.add(kp,
+            f"{dove}: '{path}' non e' un path del documento — il segmento "
+            f"'{seg}' non e' previsto nel contesto '{ctx}', {esito}.{extra}",
+            types.DiagnosticSeverity.Warning if got.created
+            else types.DiagnosticSeverity.Error,
+            code="for-each-path",
+            data={"fix": {"kind": "rename", "new": fixed}} if fixed else None)
+    return False
+
+
+def _fe_second_generator(bag: Bag, doc: Document, m: StudyModel, kp: KeyPath,
+                         path: str, patched: Dict[str, Any], dove: str) -> None:
+    """La patch **assegna** la chiave che nomina, non cambia forma all'asse:
+    ``axes.density.ramp`` su un asse a ``values`` gli affianca un secondo
+    generatore, e il parse rifiuta la combinazione. Il documento scritto e'
+    sano, quindi nessun altro controllo lo vede."""
+    if not path.startswith("axes."):
+        return
+    for name, cfg in (patched.get("axes") or {}).items():
+        if (not isinstance(name, str) or not isinstance(cfg, dict)
+                or not path.startswith(f"axes.{name}.")):
+            continue
+        prima = doc.get(("axes", name))
+        gia = [mk for mk in GEN_MARKERS if isinstance(prima, dict) and mk in prima]
+        markers = [mk for mk in GEN_MARKERS if mk in cfg]
+        if (len(markers) > 1 and len(gia) == 1
+                and not _generator_from_streams(doc, m, name)):
+            bag.add(kp,
+                    f"{dove}: '{path}' affianca un secondo generatore all'asse "
+                    f"'{name}', che nel documento ha gia' '{gia[0]}': il parse "
+                    "rifiuta questa combinazione. Per cambiare forma all'asse "
+                    f"assegnalo intero: 'axes.{name}: {{...}}'.",
+                    code="for-each-generator")
+
+
+def _fe_twins(bag: Bag, name: str, items: List[Tuple[KeyPath, str, str]]) -> None:
+    """Due valori (o due stati) con la stessa etichetta, a meno delle
+    maiuscole: due combinazioni in una cartella sola."""
+    seen: Dict[str, str] = {}
+    for kp, label, come in items:
+        key = label.casefold()
+        if key not in seen:
+            seen[key] = come
+            continue
+        bag.add(_fe_anchor(bag.doc, kp),
+                f"for_each: l'asse '{name}' da' la stessa cartella "
+                f"('...={label}') a {seen[key]} e {come}: togli il doppione, o dai i "
+                "nomi tu con un asse a stati nominati.",
+                code="for-each-collision", prefer_value=isinstance(kp[-1], int))
+
+
+def _for_each_collisions(
+    bag: Bag, axes: List[Tuple[str, str, List[Tuple[KeyPath, str]]]]
+) -> None:
+    """Fra assi diversi: la stessa etichetta, o path che si toccano.
+
+    Il valore si assegna, non si fonde: con due path uguali o uno dentro
+    l'altro quello finale dipenderebbe dall'ordine di dichiarazione. Un rilievo
+    per asse."""
+    for i, (name, label, touched) in enumerate(axes):
+        for prima, altra, toccati in axes[:i]:
+            if label == altra:
+                bag.add((FE.BLOCK, name),
+                        f"for_each: gli assi '{prima}' e '{name}' danno la stessa "
+                        f"etichetta '{label}' nel nome della cartella. Un asse a "
+                        "stati nominati porta il nome che gli dai.",
+                        code="for-each-collision")
+                break
+            hit = next(((kp, p, q) for kp, p in touched for _kq, q in toccati
+                        if FE.overlap(p, q)), None)
+            if hit is None:
+                continue
+            kp, p, q = hit
+            quali = (f"entrambi '{p}'" if p == q
+                     else f"'{q}' e '{p}', uno dentro l'altro")
+            bag.add(kp,
+                    f"for_each: gli assi '{prima}' e '{name}' toccano {quali}: il "
+                    "valore finale dipenderebbe dall'ordine. Uniscili in un solo "
+                    "asse a stati nominati.", code="for-each-collision")
+            break
 
 
 # Le chiavi che lo schema tiene solo per diagnosticarle (``kind="deprecated"``),
@@ -3122,7 +3379,7 @@ _DEAD_SEGMENTS = {("root", "duration"): "base.duration",
 
 
 def _for_each_dead_target(bag: Bag, m: StudyModel, kp: KeyPath, key: str,
-                          parts: List[str]) -> bool:
+                          parts: List[str], dove: str) -> bool:
     """Un path di ``for_each`` che arriva a una chiave vietata o morta.
 
     Il path regge segmento per segmento — lo schema quelle chiavi le conosce,
@@ -3139,7 +3396,7 @@ def _for_each_dead_target(bag: Bag, m: StudyModel, kp: KeyPath, key: str,
         fixed = ".".join(parts[:i] + [new_seg] + parts[i + 1:]) if new_seg else None
         extra = f" Forse intendevi '{fixed}'?" if fixed else ""
         bag.add(kp,
-                f"for_each: '{key}' arriva a '{seg}', che il documento non "
+                f"{dove}: '{key}' arriva a '{seg}', che il documento non "
                 f"accetta piu' (vedi l'hover della chiave).{extra}",
                 code="for-each-path",
                 data={"fix": {"kind": "rename", "new": fixed}} if fixed else None)

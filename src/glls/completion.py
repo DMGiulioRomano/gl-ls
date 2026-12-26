@@ -217,10 +217,26 @@ def _complete_key(doc: yamlpos.Document, m: StudyModel,
             if label not in present:
                 items.append(_item(label, doc_md, types.CompletionItemKind.Reference,
                                    snippet=snip, sort="3"))
+    elif ctx == "for_each_state":
+        for dotted in _over_paths(m) + [f"axes.{name}.values" for name in m.axes]:
+            if dotted not in present:
+                items.append(_item(
+                    dotted, "Path puntato: lo stato assegna qui il suo valore.",
+                    types.CompletionItemKind.Reference,
+                    snippet=dotted + ": ", sort="3"))
     elif ctx == "for_each":
-        # gli assi esterni sono path nel documento: i parametri engine sotto
-        # ``base.`` sono i piu' probabili, e scriverli a memoria e' dove si
-        # dimentica il prefisso
+        items.append(_item(
+            "asse_a_stati",
+            "Snippet: asse esterno a **stati nominati** — "
+            + schema.FOR_EACH_STATES_DOC,
+            types.CompletionItemKind.Class,
+            snippet="${1:griglia}:\n  ${2:fitta}: {${3:base.volume}: ${4:0}}\n"
+                    "  ${5:rada}: {}",
+            sort="2",
+        ))
+        # la manopola singola ha per nome un path nel documento: i parametri
+        # engine sotto ``base.`` sono i piu' probabili, e scriverli a memoria
+        # e' dove si dimentica il prefisso
         for dotted in EI.AXIS_PATHS:
             path_key = "base." + dotted
             if path_key in present:

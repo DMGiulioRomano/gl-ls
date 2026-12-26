@@ -181,16 +181,25 @@ Tre strati, tutti puri e testabili senza LSP:
     percorrono il documento intero (nodi-expr, posizioni puntate del rilievo
     su `loop_unit`). Il magazzino e' fatto per essere riusato via alias: cio'
     che l'alias porta in `axes:` si valida li', dove e' letto;
-  - le chiavi di **`for_each:`** sono path, non nomi: si validano con la stessa
-    macchina delle chiavi puntate degli override (`_unknown_segment`, il
-    contesto della forma annidata segmento per segmento, col confine dei nomi
-    d'asse dotted), a partire dal `root` invece che da una entry di
-    `streams:`. Lo schema conosce anche chiavi che il documento non accetta
-    piu' (`duration` top-level, `dephase`) per poterle spiegare, quindi un path
-    che ci arriva regge segmento per segmento e va fermato a parte. La
-    riservata `coppia` no: i suoi stati sono patch sul documento, e la forma di
-    una patch e' del runtime — un vocabolario indovinato qui sarebbe
-    esattamente il falso positivo da cui si partiva.
+  - **`for_each:`** ha chiavi che lo schema non puo' giudicare da solo, e una
+    regola propria: la decisione qui sotto.
+- **La forma di un asse di `for_each:` la dice il valore, e un path si segue sul
+  documento** (gl-ls #57). Il primo giro aveva modellato il blocco dal testo di
+  una issue, con `coppia` come nome riservato: nel runtime nessun nome lo e', e
+  ogni asse a stati chiamato in un altro modo era un falso rosso. Ora
+  `for_each.py` replica le due cose che contano. La prima e' il discriminatore:
+  lista o generatore = manopola singola, la chiave e' un path; dict = stati
+  nominati, la chiave e' libera e i path sono dentro gli stati. La seconda e'
+  `assign`, cioe' `_set_path`: a ogni livello vale la chiave che il documento ha
+  davvero, creare una foglia e' lecito, creare una sezione no. Lo schema da solo
+  sbaglierebbe in tutti e due i versi: conosce `stack.seed` anche dove manca lo
+  `stack:`, e non conosce i nomi liberi. Parla quindi dopo, e solo della foglia
+  che la patch crea: li' il runtime lascia passare qualunque nome, e un refuso
+  non muove niente. E' un **warning**; cio' che il runtime rifiuta e' un errore.
+  Le chiavi che il documento non accetta piu' (`duration` top-level, `dephase`)
+  lo schema le conosce per poterle spiegare, e si fermano a parte. Ogni stato si
+  prova da solo su una copia del documento: due assi che si toccano sono gia' un
+  errore, quindi nessuno puo' preparare la sezione che serve a un altro.
 - **Una posizione normalizzata si legge sulla durata del sample** (gl-ls #48).
   Sotto `loop_unit: normalized` `start`/`loop_*` sono frazioni della durata del
   *sample* — non della `duration` dello stream, che e' il riferimento
@@ -201,8 +210,8 @@ Tre strati, tutti puri e testabili senza LSP:
   la durata dall'header del file (`audioinfo`: RIFF/RF64, AIFF/AIFC, FLAC, solo
   stdlib — `wave` rifiuta i WAV float, `aifc` non c'e' piu' da Python 3.13, e
   `soundfile` costerebbe la scelta standalone). Sample e `loop_unit` si
-  risolvono per stream come la durata (override > `base:`), e una patch di
-  `coppia` vale per i valori scritti accanto; se il documento riscrive
+  risolvono per stream come la durata (override > `base:`), e uno stato di
+  `for_each:` vale per i valori scritti accanto; se il documento riscrive
   `base.sample` anche altrove (for_each, spread, versions) il sample di una
   lettura e' uno dei possibili, e l'etichetta lo nomina invece di tacerlo.
   Senza file (buffer non salvato, sample assente) nessun numero: meglio
@@ -270,10 +279,15 @@ Tre strati, tutti puri e testabili senza LSP:
   con lista di punti e stringa per il gruppo — e una forma che non ricade in
   nessuno dei due passa senza diagnostica invece di essere indovinata.
 
-- Il contenuto degli stati di `coppia` (`for_each:`) non si valida: sono patch
-  sul documento e la loro forma e' del runtime. Dei valori degli assi esterni
-  si confrontano coi bounds solo i numeri nudi di una lista (o di `values:`);
-  le altre forme passano senza giudizio.
+- Il documento **patchato** da una combinazione di `for_each:` non si valida per
+  intero. Una patch assegna la chiave che nomina, e un documento sano puo'
+  diventare rotto: il caso piu' probabile, `axes.x.values` su un asse che ha gia'
+  un altro generatore, ha la sua regola (`for-each-generator`) quando lo produce
+  uno stato da solo; se lo producono due assi insieme passa muto. Passano muti
+  anche i **valori** dentro gli stati (di uno stato si seguono i path), i valori
+  di `ramp` e banda, e un errore che nasce solo dalla patch, come una
+  `duration` negativa. Dei valori di una manopola si confrontano coi bounds solo
+  i numeri nudi di una lista o di `values:`.
 
 ## Estendere
 

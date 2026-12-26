@@ -58,13 +58,16 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   di `DISCONTINUITY_OFFSET` in silenzio e gl-ls avvisa;
 - **`versions:` ad assi ortogonali**: discriminatore Forma 1 (manopole
   co-varianti) / Forma 2 (stati nominati) e segnalazione degli assi misti;
-- **`for_each:`** (una cartella per combinazione, label `k=v__k=v`): `coppia`
-  e' riservata — i suoi stati sono patch sul documento — e ogni altra chiave e'
-  un **path puntato dentro il documento**, validato segmento per segmento come
-  la forma annidata (`base.pich.range` -> «forse `base.pitch.range`?», un
-  `distribution` senza `base.` -> «forse `base.distribution`?», un path verso
-  una chiave vietata come `duration` top-level); i valori numerici di un
-  parametro engine si confrontano coi suoi bounds;
+- **`for_each:`** (una cartella per combinazione, label `k=v__k=v`): la forma
+  di un asse la dice il valore, nessun nome e' riservato. Una lista o un
+  generatore e' una **manopola singola**, e la chiave e' un path puntato dentro
+  il documento; un dict e' un asse a **stati nominati**, col nome libero e i
+  path dentro gli stati. I path si seguono sul documento vero (`base.pich.range`
+  -> «forse `base.pitch.range`?», `stack.seed` senza un blocco `stack:`, un
+  `distribution` senza `base.`), nelle chiavi e negli stati; valori non scalari,
+  stati chiamati `values`/`ramp`/`base`, etichette gemelle e assi che toccano lo
+  stesso path sono errore; i valori numerici di una manopola su un parametro
+  engine si confrontano coi suoi bounds;
 - **chiavi private al root** (`_assi:`, prefisso `_`): i magazzini di valori
   riusati via alias YAML non si validano, ne' loro ne' il sottoalbero — cio'
   che l'alias porta altrove si valida dove e' letto;
@@ -186,6 +189,7 @@ src/glls/
 ├── yamlpos.py      # parse YAML posizionale tollerante (span, duplicati)
 ├── model.py        # modello semantico (assi, camminate, spread, unit)
 ├── schema.py       # schema dichiarativo del DSL (contesti, doc, enum)
+├── for_each.py     # forma degli assi esterni, path sul documento, etichette
 ├── engine_info.py  # superficie engine PGE (bounds, finestre, unita')
 ├── exprlang.py     # valutatore del nodo-expr (allineato a granstudies)
 ├── convert.py      # conversioni hz/s/bpm e riscala tempi (pure, testate)

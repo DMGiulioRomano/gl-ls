@@ -159,8 +159,8 @@ def test_assi_sulle_posizioni(studio):
     assert got["values: [0.1, 0.2]"] == ["≈ 0.550 s", "≈ 1.10 s"]
 
 
-def test_for_each_e_patch_di_coppia(studio):
-    text = HEAD + ("for_each:\n  coppia:\n    lunga:\n"
+def test_for_each_e_patch_di_uno_stato(studio):
+    text = HEAD + ("for_each:\n  finestra:\n    lunga:\n"
                    "      base.pointer.loop_end: 0.5\n"
                    "  base.pointer.loop_start: [0.1, 0.2]\n")
     got = labels_at(text, studio)
@@ -177,7 +177,7 @@ def test_una_patch_col_suo_sample_si_legge_su_quello(studio):
 
 
 def test_se_il_sample_cambia_fra_i_documenti_l_hint_lo_nomina(studio):
-    """Una patch di ``coppia`` riscrive il sample: i valori del ``base:`` si
+    """Uno stato di ``for_each:`` riscrive il sample: i valori del ``base:`` si
     leggono su ``corpus.wav`` solo in una parte delle combinazioni, e
     l'etichetta lo dice invece di tacerlo."""
     text = HEAD + ("for_each:\n  coppia:\n    lunga:\n"

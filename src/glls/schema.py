@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from . import engine_info as EI
+from .for_each import GEN_VOCAB
 
 KeyPath = Tuple[object, ...]
 
@@ -335,28 +336,29 @@ SPREAD_N_ENV_DOC = (
 )
 
 # ``for_each:`` (granstudies ``for_each.py``): una batteria di cartelle, una per
-# combinazione. La cosa da dire subito e' che le sue chiavi non sono nomi
-# liberi: ``coppia`` e' riservata, ogni altra e' un path nel documento.
+# combinazione. La cosa da dire subito e' che la forma di un asse la dice il
+# valore: nessun nome e' riservato (gl-ls #57).
 FOR_EACH_DOC = (
-    "**Una cartella per combinazione.** Ogni chiave e' un asse esterno allo "
-    "studio, e il prodotto cartesiano dei suoi stati genera una cartella per "
-    "combinazione, con label `k=v__k=v`.\n\n"
-    "- `coppia` e' **riservata**: i suoi stati sono patch sul documento, non "
-    "valori di una variabile nel senso ordinario;\n"
-    "- ogni altra chiave e' un **path puntato dentro il documento** "
-    "(`base.pitch.range`, `base.pointer.offset_range`), non un nome libero: "
-    "si valida segmento per segmento come la forma annidata equivalente, e "
-    "i suoi valori finiscono li'. Un nome d'asse (`density`) non e' un path: "
-    "il path e' `base.density` o `axes.density.<chiave>`."
+    "**Assi esterni: una cartella per combinazione.** Ogni combinazione dei "
+    "valori e' una patch sul documento e un render intero, in "
+    "`generated/<study_id>/<label>/`. `COMBO=<segmenti>` ne seleziona una "
+    "fetta (`COMBO=griglia=rada`).\n\n"
+    "La forma di un asse la dice il **valore**, nessun nome e' riservato:\n\n"
+    "- **manopola singola** — una lista o un generatore (`values`/`ramp`/banda "
+    "con `n`). La chiave e' il **path puntato** da patchare "
+    "(`base.pitch.range`, `axes.grain.duration.values`), non un nome d'asse, e "
+    "i valori sono scalari: nominano la cartella;\n"
+    "- **stati nominati** — un dict di stati. La chiave e' un **nome libero**, "
+    "ogni stato un bundle `{path puntato: valore}`, anche vuoto. E' la forma "
+    "per gli override non scalari. Nessuno stato puo' chiamarsi `values`, "
+    "`ramp` o `base`.\n\n"
+    "La patch **assegna**: crea una chiave, non una sezione che manca, e "
+    "`axes.x.values` su un asse a banda gli affianca un secondo generatore."
 )
-COPPIA_DOC = (
-    "**Chiave riservata di `for_each:`**, come `onset`/`duration`/`chunk` in "
-    "`versions:`: non e' un path del documento. I suoi **stati sono patch sul "
-    "documento** — ognuno riscrive le chiavi che nomina — e il contenuto di una "
-    "patch non si confronta col vocabolario di un contesto dello studio."
+FOR_EACH_STATES_DOC = (
+    "la chiave e' un **nome libero**, e ogni stato un bundle "
+    "`{path puntato: valore}` applicato al documento."
 )
-# Le chiavi di ``for_each:`` che non sono path nel documento.
-FOR_EACH_RESERVED = ("coppia",)
 
 # Chiavi private al root (gl-ls #48): convenzione dei magazzini di valori
 # (``_assi:``) riusati via alias YAML. La pipeline le ignora, e il sottoalbero
@@ -764,10 +766,6 @@ _ROOT_KEYS = [
        snippet="for_each:\n  ${1:base.distribution}: [${2:0}, ${3:1}]"),
 ]
 
-_FOR_EACH_KEYS = [
-    _k("coppia", COPPIA_DOC, kind="keyword"),
-]
-
 _AXES_RESERVED = [
     _k("interpolation", "Default di studio per la curva Y tra i breakpoint: "
                         "linear | cubic | step. Ogni asse puo' fare override.",
@@ -957,7 +955,8 @@ CONTEXTS: Dict[str, List[Key]] = {
     "spread_strategy": _SPREAD_STRATEGY_KEYS,
     "gain_compensation": _GAIN_COMPENSATION_KEYS,
     "percorso": [],                  # schema interno non modellato: nomi liberi
-    "for_each": _FOR_EACH_KEYS,      # + path puntati nel documento
+    "for_each": [],                  # path puntati, o nomi liberi (a stati)
+    "for_each_state": [],            # path puntati nel documento
     "private": [],                   # sottoalbero di una chiave privata
     "let": [],
     "value": [],
@@ -1129,9 +1128,13 @@ def context_for_path(path: KeyPath, axis_names=frozenset()) -> str:
         # figli venivano confrontati con le chiavi del documento.
         return "private"
     if head == "for_each":
-        # le chiavi sono path (validati da ``_check_for_each``) o la riservata
-        # ``coppia``, i cui stati sono patch: sotto, niente vocabolario
-        return "for_each" if len(path) == 1 else "value"
+        # assi, poi stati, poi i path di uno stato: li valida
+        # ``_check_for_each`` sul documento, qui nessun vocabolario. Il terzo
+        # livello di una manopola singola e' una chiave del suo generatore.
+        if len(path) == 1:
+            return "for_each"
+        return ("for_each_state" if len(path) == 3 and path[2] not in GEN_VOCAB
+                else "value")
     if head == "streams":
         if len(path) == 1:
             return "streams"

@@ -15,7 +15,7 @@ cercato risalendo dalla cartella dello studio (``navigation.find_samples_dir``).
 
 Una posizione non vive solo in un blocco ``pointer:``. Le stesse chiavi
 arrivano per path puntato (``base.pointer.loop_end`` in ``for_each:``,
-``spread.over``, una patch di ``coppia``) e come asse (``axes.pointer.start``):
+``spread.over``, uno stato di ``for_each:``) e come asse (``axes.pointer.start``):
 il riconoscimento guarda i segmenti del path, non il blocco.
 """
 from __future__ import annotations
@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import audioinfo
 from . import engine_info as EI
+from . import for_each as FE
 from . import schema
 from .convert import as_num as _num
 from .model import StudyModel, lookup
@@ -131,9 +132,10 @@ class Resolver:
 
     # ------------------------------------------------------------------
     def _patch(self, path: KeyPath) -> Optional[Dict[str, Any]]:
-        """La patch di ``coppia`` che contiene ``path``, se ce n'e' una: le sue
-        chiavi valgono per i valori scritti accanto."""
-        if len(path) >= 3 and path[:2] == ("for_each", "coppia"):
+        """Lo stato di un asse di ``for_each:`` che contiene ``path``, se ce
+        n'e' uno: le sue chiavi valgono per i valori scritti accanto."""
+        if (len(path) >= 3 and path[0] == FE.BLOCK
+                and FE.axis_form(self.doc.get(path[:2])) == "states"):
             state = self.doc.get(path[:3])
             return state if isinstance(state, dict) else None
         return None

@@ -13,6 +13,7 @@ import re
 from typing import List, Optional, Tuple
 
 from . import engine_info as EI
+from . import for_each as FE
 from . import schema
 from .model import (AXES_RESERVED, STACK_RESERVED, StudyModel, is_bp_group,
                     is_compact_env, split_over_key, split_spread_over_key)
@@ -51,11 +52,10 @@ def _classify_key(path, ctx: str, name: str) -> Optional[int]:
     # resta col colore del YAML
     if ctx == "root" and schema.is_private_key(name):
         return None
-    # ``for_each``: la riservata come le altre riservate, i path come i path
-    # puntati di ``over``
-    if ctx == "for_each":
-        return (_T["keyword"] if name in schema.FOR_EACH_RESERVED
-                else _T["property"])
+    # i path di uno stato di ``for_each``, come i path puntati di ``over``. Il
+    # nome dell'asse dipende dal valore: lo classifica ``_for_each_axis``
+    if ctx == "for_each_state":
+        return _T["property"]
     # ``let``, ``axes``/``axis`` e ``stack`` tengono lo stesso colore ovunque
     # compaiano come chiave del linguaggio; dentro ``let:`` e ``streams:`` i
     # nomi sono liberi (una manopola o uno stream di nome ``stack`` resta tale).
@@ -90,6 +90,11 @@ def _classify_key(path, ctx: str, name: str) -> Optional[int]:
             return _T["keyword"]
         return _T["property"]
     return None
+
+
+def _for_each_axis(doc: Document, path) -> int:
+    """Una manopola singola e' un path, un asse a stati un nome d'asse."""
+    return _T["type" if FE.axis_form(doc.get(path)) == "states" else "property"]
 
 
 def _compact_slot(doc: Document, path) -> Optional[int]:
@@ -156,7 +161,8 @@ def tokens(doc: Document, m: StudyModel) -> List[int]:
                             len(marker),
                             _T["modifier"] if marker == "let" else _T["macro"]))
             else:
-                tok = _classify_key(path, ctx, key)
+                tok = (_for_each_axis(doc, path) if ctx == "for_each"
+                       else _classify_key(path, ctx, key))
                 if tok is not None and ks.start_line == ks.end_line:
                     raw.append((ks.start_line, ks.start_col,
                                 ks.end_col - ks.start_col, tok))

@@ -1,15 +1,11 @@
 """Il blocco ``for_each:`` di ``study.yml`` (gl-ls #48).
 
-Semantica (granstudies ``for_each.py``):
-
-- ``coppia`` e' una chiave **riservata**, come ``onset``/``duration``/``chunk``
-  in ``versions:``: i suoi stati sono patch sul documento, non valori di una
-  variabile nel senso ordinario;
-- ogni altra chiave e' un asse esterno il cui nome **e' un path puntato dentro
-  il documento** (``base.pitch.range``): si valida come tale, segmento per
-  segmento, nel contesto della forma annidata — non come un nome d'asse;
-- il prodotto cartesiano genera una cartella per combinazione, con label
-  ``k=v__k=v``.
+Semantica (granstudies ``for_each.py``): un asse a **manopola singola** ha per
+nome un path puntato dentro il documento (``base.pitch.range``), che si valida
+come tale e non come un nome d'asse; un asse a **stati nominati** (``coppia``
+nello studio 001-41) ha un nome libero. La forma la dice il valore: i casi
+stanno in ``test_for_each_forme.py`` (gl-ls #57). Il prodotto cartesiano genera
+una cartella per combinazione, con label ``k=v__k=v``.
 
 La fixture ``for_each_assi.yml`` ricostruisce la forma dello ``study.yml``
 dello studio 001-41, su cui gl-ls dava 11 warning, tutti falsi positivi.
@@ -26,6 +22,9 @@ base:
   onset: 0
   duration: 6
   sample: corpus.wav
+  pointer: {speed_ratio: 1}
+  grain: {envelope: hanning}
+  pitch: {semitones: 0}
 axes:
   density:
     baseline: 20
@@ -62,15 +61,15 @@ def test_for_each_e_una_chiave_del_documento():
     assert schema.context_for_path(("for_each",)) == "for_each"
 
 
-def test_coppia_e_riservata_e_i_suoi_stati_non_si_giudicano():
-    """Gli stati di ``coppia`` sono patch sul documento: il loro contenuto non
-    e' il vocabolario di un contesto dello studio."""
-    assert schema.key_in("for_each", "coppia") is not None
+def test_nessuna_chiave_e_riservata():
+    """``coppia`` era il nome scelto dallo studio 001-41, non una parola del
+    linguaggio (gl-ls #57): i suoi stati si validano come quelli di chiunque."""
+    assert schema.keys_for("for_each") == []
     assert schema.context_for_path(("for_each", "coppia")) == "value"
-    assert schema.context_for_path(("for_each", "coppia", "a")) == "value"
+    assert schema.context_for_path(("for_each", "coppia", "a")) == "for_each_state"
     text = for_each("  coppia:\n    a: {base.pointer.loop_end: 0.2}\n"
                     "    b: {qualcosa: 1}\n")
-    assert codes_of(text) == []
+    assert codes_of(text) == ["for-each-path"]
 
 
 def test_il_contesto_for_each_non_e_chiuso():
@@ -144,8 +143,9 @@ def test_bounds_sui_valori_numerici_di_un_path_engine():
 
 def test_bounds_nell_unita_della_durata_del_grano():
     text = (BASE.replace("  sample: corpus.wav\n",
-                         "  sample: corpus.wav\n  grain:\n"
-                         "    duration_unit: milliseconds\n    duration: 5\n")
+                         "  sample: corpus.wav\n")
+            .replace("grain: {envelope: hanning}",
+                     "grain: {duration_unit: milliseconds, duration: 5}")
             + "for_each:\n  base.grain.duration_range: [0, 2000]\n")
     got = [d for d in diags_of(text) if d.code == "out-of-bounds"]
     assert len(got) == 1
@@ -160,12 +160,13 @@ def test_for_each_non_vale_in_un_override_di_stream():
 
 # --- feature d'appoggio -------------------------------------------------------
 
-def test_completion_propone_coppia_e_i_path_del_documento():
+def test_completion_propone_le_due_forme():
     text = for_each("  \n")
     doc = yamlpos.parse(text)
     line = len(text.splitlines()) - 1
     labels = {i.label for i in completion.complete(doc, model.build(doc), line, 2)}
-    assert "coppia" in labels
+    assert "coppia" not in labels
+    assert "asse_a_stati" in labels
     assert "base.distribution" in labels
     assert "base.pointer.loop_end" in labels
 
@@ -180,16 +181,7 @@ def test_hover_su_un_asse_esterno_dice_che_e_un_path():
     assert "bounds [0, 1]" in h.contents.value
 
 
-def test_hover_su_coppia():
-    text = for_each("  coppia:\n    a: {base.volume: -6}\n")
-    doc = yamlpos.parse(text)
-    line = len(text.splitlines()) - 2
-    h = hover.hover(doc, model.build(doc), line, 3)
-    assert h is not None
-    assert "riservata" in h.contents.value
-
-
-def test_semantic_token_dei_path_e_della_chiave_riservata():
+def test_semantic_token_dei_path_e_dei_nomi_liberi():
     text = for_each("  coppia:\n    a: {}\n  base.distribution: [0, 1]\n")
     doc = yamlpos.parse(text)
     data = semtokens.tokens(doc, model.build(doc))
@@ -200,7 +192,7 @@ def test_semantic_token_dei_path_e_della_chiave_riservata():
         col = dc if dl else col + dc
         toks[(line, col)] = semtokens.TOKEN_TYPES[tok]
     rows = text.splitlines()
-    assert toks[(rows.index("  coppia:"), 2)] == "keyword"
+    assert toks[(rows.index("  coppia:"), 2)] == "type"
     assert toks[(rows.index("  base.distribution: [0, 1]"), 2)] == "property"
 
 
