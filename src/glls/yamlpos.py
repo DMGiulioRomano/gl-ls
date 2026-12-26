@@ -55,12 +55,17 @@ class Entry:
     value_span: Span
     kind: str  # "mapping" | "sequence" | "scalar"
     scalar_raw: Optional[str] = None  # testo grezzo per gli scalari
+    flow: bool = False  # collezione scritta in riga, fra ``{}`` o ``[]``
 
 
 @dataclass(frozen=True)
 class SyntaxIssue:
     message: str
     span: Span
+
+
+#: Un token del testo: (classe PyYAML, inizio, fine), con (riga, colonna).
+Mark = Tuple[type, Tuple[int, int], Tuple[int, int]]
 
 
 @dataclass
@@ -73,6 +78,7 @@ class Document:
     # (key-path, span della ripetizione, span della prima occorrenza)
     duplicates: List[Tuple[KeyPath, Span, Span]] = field(default_factory=list)
     syntax_error: Optional[SyntaxIssue] = None
+    _tokens: Optional[List[Mark]] = field(default=None, repr=False, compare=False)
 
     # ------------------------------------------------------------------
     def get(self, path: KeyPath, default: Any = None) -> Any:
@@ -100,20 +106,44 @@ class Document:
         span, key = entry.value_span, entry.key_span
         start = (span.start_line, span.start_col)
         end = (span.end_line, span.end_col)
-        is_alias = key is not None and start < (key.start_line, key.start_col)
-        last = end
-        for token in yaml.scan(self.text, Loader=yaml.SafeLoader):
-            at = (token.start_mark.line, token.start_mark.column)
-            to = (token.end_mark.line, token.end_mark.column)
-            if is_alias:
-                if (isinstance(token, yaml.AliasToken)
-                        and at >= (key.end_line, key.end_col)):
+        if self.is_alias(entry):
+            for kind, at, to in self.tokens():
+                if kind is yaml.AliasToken and at >= (key.end_line, key.end_col):
                     return Span(*at, *to)
-            elif at >= end:
+        last = end
+        for _token, at, to in self.tokens():
+            if at >= end:
                 break
-            else:
-                last = to
+            last = to
         return Span(*start, *last)
+
+    def tokens(self) -> List[Mark]:
+        """I token del testo, letti una volta sola."""
+        if self._tokens is None:
+            self._tokens = [
+                (type(k), (k.start_mark.line, k.start_mark.column),
+                 (k.end_mark.line, k.end_mark.column))
+                for k in yaml.scan(self.text, Loader=yaml.SafeLoader)]
+        return self._tokens
+
+    def is_alias(self, entry: Entry) -> bool:
+        """Il valore e' un ``*nome``: i suoi mark, quelli dell'ancora, vengono
+        prima della chiave."""
+        span, key = entry.value_span, entry.key_span
+        return key is not None and ((span.start_line, span.start_col)
+                                    < (key.start_line, key.start_col))
+
+    def through_alias(self, path: KeyPath) -> bool:
+        """``path`` e' un alias, o sta dentro uno: il suo testo e' quello
+        dell'ancora, che serve anche altrove."""
+        found = (self.entry(path[:i]) for i in range(1, len(path) + 1))
+        return any(e is not None and self.is_alias(e) for e in found)
+
+    def in_flow(self, path: KeyPath) -> bool:
+        """La chiave ``path`` e' scritta fra graffe (o quadre), non su righe
+        sue."""
+        above = (self.entry(path[:i]) for i in range(len(path)))
+        return any(e is not None and e.flow for e in above)
 
     def iter_entries(self) -> Iterator[Entry]:
         return iter(self.entries.values())
@@ -187,6 +217,7 @@ def _walk(node: yaml.Node, path: KeyPath, doc: Document) -> None:
                 value_span=node_span(value_node),
                 kind=_kind(value_node),
                 scalar_raw=value_node.value if isinstance(value_node, yaml.ScalarNode) else None,
+                flow=_flow(value_node),
             )
             _walk(value_node, child, doc)
     elif isinstance(node, yaml.SequenceNode):
@@ -198,8 +229,13 @@ def _walk(node: yaml.Node, path: KeyPath, doc: Document) -> None:
                 value_span=node_span(item),
                 kind=_kind(item),
                 scalar_raw=item.value if isinstance(item, yaml.ScalarNode) else None,
+                flow=_flow(item),
             )
             _walk(item, child, doc)
+
+
+def _flow(node: yaml.Node) -> bool:
+    return isinstance(node, yaml.CollectionNode) and bool(node.flow_style)
 
 
 def _kind(node: yaml.Node) -> str:
@@ -234,7 +270,8 @@ def parse(text: str) -> Document:
         )
         return doc
     if node is not None:
-        root = Entry(path=(), key_span=None, value_span=node_span(node), kind=_kind(node))
+        root = Entry(path=(), key_span=None, value_span=node_span(node), kind=_kind(node),
+                     flow=_flow(node))
         doc.entries[()] = root
         _walk(node, (), doc)
     return doc

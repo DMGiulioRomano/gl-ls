@@ -35,7 +35,11 @@ def fmt_num(x: Any) -> str:
 
 
 def yaml_flow(value: Any) -> str:
-    """Serializza scalari e liste annidate in YAML flow (`[[0, 20], [1, 4]]`)."""
+    """Serializza in YAML flow scalari, liste e dict annidati
+    (`[[0, 20], [1, 4]]`, `{type: linear, points: [[0, 1]]}`)."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{k}: {yaml_flow(v)}"
+                               for k, v in value.items()) + "}"
     if isinstance(value, (list, tuple)):
         return "[" + ", ".join(yaml_flow(v) for v in value) + "]"
     if isinstance(value, str):

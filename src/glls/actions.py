@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+import yaml
 from lsprotocol import types
 
 from . import engine_info as EI
@@ -60,6 +61,53 @@ def _block_end(doc: Document, entry: Entry) -> int:
     if s.end_col == 0 and s.end_line > s.start_line:
         return s.end_line      # scalare a blocco: l'a capo finale e' suo
     return s.end_line + 1
+
+
+def _first_key(doc: Document, path: KeyPath,
+               text: str) -> Optional[types.TextEdit]:
+    """``text`` (``chiave: valore``) come prima chiave del mapping ``path``.
+
+    Segue lo stile in cui il blocco e' scritto: una riga alla colonna delle sue
+    chiavi, o un posto fra le graffe. None dove non si puo' scrivere: sotto un
+    alias (il testo e' dell'ancora), dopo un ``null`` esplicito, su cio' che
+    non e' un mapping."""
+    entry = doc.entry(path)
+    if entry is None or doc.through_alias(path):
+        return None
+    if entry.kind == "mapping":
+        first = min((e.key_span for e in doc.iter_entries()
+                     if e.path[:-1] == path and e.key_span is not None),
+                    key=lambda s: (s.start_line, s.start_col), default=None)
+        if not entry.flow:
+            return first and _insert(first.start_line, 0,
+                                     " " * first.start_col + text + "\n")
+        if first is not None:
+            return _insert(first.start_line, first.start_col, text + ", ")
+        s = entry.value_span
+        opening = next(to for kind, at, to in doc.tokens()
+                       if kind is yaml.FlowMappingStartToken
+                       and at >= (s.start_line, s.start_col))
+        return _insert(*opening, text)
+    if (entry.kind == "scalar" and entry.scalar_raw == ""
+            and doc.get(path) is None and entry.key_span is not None
+            and not doc.in_flow(path)):
+        ks = entry.key_span     # ``base:`` senza niente
+        return _insert_row(doc, ks.end_line + 1,
+                           " " * (ks.start_col + 2) + text)
+    return None
+
+
+def _flow_item(doc: Document, entry: Entry) -> Span:
+    """``chiave: valore`` fra graffe, con la virgola che lo separa."""
+    ks, vs = entry.key_span or entry.value_span, doc.written_span(entry)
+    start, end = (ks.start_line, ks.start_col), (vs.end_line, vs.end_col)
+    before = [m for m in doc.tokens() if m[1] < start]
+    after = [m for m in doc.tokens() if m[1] >= end]
+    if len(after) > 1 and after[0][0] is yaml.FlowEntryToken:
+        end = after[1][1]
+    elif before and before[-1][0] is yaml.FlowEntryToken:
+        start = before[-1][1]
+    return Span(*start, *end)
 
 
 def _action(title: str, uri: str, edits: List[types.TextEdit],
@@ -120,25 +168,31 @@ def _convert_walk_edits(doc: Document, epath: KeyPath, cfg: Dict[str, Any],
         return None
     edits: List[types.TextEdit] = []
     base_entry = doc.entry(epath + ("base",))
-    if base_entry is None:
+    if base_entry is None or doc.through_alias(epath):
         return None
-    edits.append(_edit(doc.written_span(base_entry), yaml_flow(new_base)))
+    in_flow = doc.in_flow(base_entry.path)
+    ks = base_entry.key_span or base_entry.value_span
+    indent = " " * ks.start_col
+    base_text = yaml_flow(new_base)
 
     range_entry = doc.entry(epath + ("range",))
-    if range_entry is not None and new_range is not None:
-        edits.append(_edit(doc.written_span(range_entry), yaml_flow(new_range)))
-    elif range_entry is None and new_range is not None:
-        indent = " " * (base_entry.key_span.start_col if base_entry.key_span else 0)
-        edits.append(_insert_row(doc, _block_end(doc, base_entry),
-                                 f"{indent}range: {yaml_flow(new_range)}"))
+    if new_range is not None:
+        if range_entry is not None:
+            edits.append(_edit(doc.written_span(range_entry), yaml_flow(new_range)))
+        elif in_flow:
+            base_text += f", range: {yaml_flow(new_range)}"
+        else:
+            edits.append(_insert_row(doc, _block_end(doc, base_entry),
+                                     f"{indent}range: {yaml_flow(new_range)}"))
+    edits.append(_edit(doc.written_span(base_entry), base_text))
 
     unit_entry = doc.entry(epath + ("unit",))
     if unit_entry is not None:
         edits.append(_edit(doc.written_span(unit_entry), dst))
+    elif in_flow:
+        edits.append(_insert(ks.start_line, ks.start_col, f"unit: {dst}, "))
     else:
-        indent = " " * (base_entry.key_span.start_col if base_entry.key_span else 0)
-        line = base_entry.key_span.start_line if base_entry.key_span else base_entry.value_span.start_line
-        edits.append(_insert(line, 0, f"{indent}unit: {dst}\n"))
+        edits.append(_insert(ks.start_line, 0, f"{indent}unit: {dst}\n"))
     return edits
 
 
@@ -294,7 +348,7 @@ def time_mode_actions(doc: Document, m: StudyModel, uri: str,
                       rng: types.Range) -> List[types.CodeAction]:
     out: List[types.CodeAction] = []
     base_entry = doc.entry(("base",))
-    if base_entry is None:
+    if base_entry is None or doc.through_alias(("base",)):
         return out
     dur = m.duration_for()
     if not dur or dur <= 0:
@@ -317,10 +371,10 @@ def time_mode_actions(doc: Document, m: StudyModel, uri: str,
     if tm_entry is not None:
         edits.append(_edit(tm_entry.value_span, dst))
     else:
-        indent = " " * (base_entry.key_span.start_col + 2 if base_entry.key_span else 2)
-        line = (base_entry.key_span.start_line if base_entry.key_span
-                else base_entry.value_span.start_line) + 1
-        edits.append(_insert(line, 0, f"{indent}time_mode: {dst}\n"))
+        edit = _first_key(doc, ("base",), f"time_mode: {dst}")
+        if edit is None:
+            return out
+        edits.append(edit)
     if not edits:
         return out
     out.append(_action(
@@ -428,21 +482,14 @@ def _add_base_duration_actions(doc: Document, uri: str,
                                diag: types.Diagnostic) -> List[types.CodeAction]:
     """``duration:`` dentro ``base:`` — il default di durata per ogni stream.
 
-    Con ``base:`` presente la chiave entra come sua prima figlia; senza, si
-    crea il blocco (uno studio senza ``base:`` e' possibile, tutto default)."""
+    Con ``base:`` presente, anche vuota, la chiave entra come sua prima figlia;
+    senza, si crea il blocco (uno studio senza ``base:`` e' possibile, tutto
+    default)."""
     text = _duration_text(doc)
-    action = _insert_first_key(doc, uri, ("base",), f"duration: {text}",
-                              "Aggiungi 'duration' a 'base:'", diag)
-    if action is not None:
-        return [action]
     if doc.entry(("base",)) is not None:
-        # ``base:`` presente ma vuota: la figlia va scritta rientrata sotto
-        entry = doc.entry(("base",))
-        ks = entry.key_span or entry.value_span
-        return [_action("Aggiungi 'duration' a 'base:'", uri,
-                        [_insert(ks.end_line + 1, 0,
-                                 " " * (ks.start_col + 2) + f"duration: {text}\n")],
-                        types.CodeActionKind.QuickFix, [diag])]
+        action = _insert_first_key(doc, uri, ("base",), f"duration: {text}",
+                                   "Aggiungi 'duration' a 'base:'", diag)
+        return [action] if action is not None else []
     anchor = doc.entry(("study_id",))
     line = (anchor.value_span.end_line + 1) if anchor else 0
     return [_action("Aggiungi 'base:' con 'duration'", uri,
@@ -474,41 +521,36 @@ def _move_duration_actions(doc: Document, uri: str, diag: types.Diagnostic,
                          "Spostala in 'versions.duration' (passo delle versioni)")):
         if dest == "versions" and not to_versions:
             continue
-        target = doc.entry((dest,))
-        if target is None:
-            continue
         value = doc.get((dest,))
-        if isinstance(value, dict) and value:
-            first = doc.entry((dest, next(iter(value))))
-            if first is None or first.key_span is None:
-                continue
-            col = first.key_span.start_col
-            line = first.key_span.start_line
+        if isinstance(value, dict) and "duration" in value:
+            continue      # verrebbe doppia: quale delle due vale lo sa l'autore
+        put = _first_key(doc, (dest,), f"duration: {text}")
+        if put is None:
+            continue
+        if put.range.start == cut.range.start:
+            # due modifiche nello stesso punto: ogni client le ordina a suo modo
+            edits = [types.TextEdit(range=cut.range, new_text=put.new_text)]
         else:
-            ks = target.key_span or target.value_span
-            col, line = ks.start_col + 2, ks.end_line + 1
-        out.append(_action(
-            title, uri,
-            [cut, _insert(line, 0, " " * col + f"duration: {text}\n")],
-            types.CodeActionKind.QuickFix, [diag]))
+            edits = [cut, put]
+        out.append(_action(title, uri, edits,
+                           types.CodeActionKind.QuickFix, [diag]))
     return out
 
 
 def _remove_key_action(doc: Document, uri: str, path: KeyPath,
                        diag: types.Diagnostic) -> Optional[types.CodeAction]:
-    """La chiave e tutto il suo blocco, righe intere."""
+    """La chiave e tutto il suo valore: righe intere, o la voce fra le graffe
+    se il blocco e' scritto in riga (la riga e' anche delle altre chiavi)."""
     entry = doc.entry(path)
-    if entry is None or not path:
+    if entry is None or not path or doc.through_alias(path[:-1]):
         return None
-    start_line = (entry.key_span or entry.value_span).start_line
-    end_line = _block_end(doc, entry)
-    return _action(
-        f"Rimuovi '{path[-1]}'", uri,
-        [types.TextEdit(
-            range=types.Range(start=_pos(start_line, 0),
-                              end=_pos(end_line, 0)),
-            new_text="")],
-        types.CodeActionKind.QuickFix, [diag])
+    if doc.in_flow(path):
+        cut = _flow_item(doc, entry)
+    else:
+        start_line = (entry.key_span or entry.value_span).start_line
+        cut = Span(start_line, 0, _block_end(doc, entry), 0)
+    return _action(f"Rimuovi '{path[-1]}'", uri, [_edit(cut, "")],
+                   types.CodeActionKind.QuickFix, [diag])
 
 
 def _orderings_discrete_actions(doc: Document, uri: str, fix: Dict[str, Any],
@@ -566,37 +608,19 @@ def _fill_value_action(doc: Document, uri: str, path: KeyPath, new: str,
 def _insert_first_key(doc: Document, uri: str, path: KeyPath, text: str,
                       title: str, diag: types.Diagnostic
                       ) -> Optional[types.CodeAction]:
-    """Una chiave in piu', scritta come prima riga di un blocco.
-
-    L'inserimento e' una riga intera all'indentazione della prima chiave del
-    blocco, quindi vale solo per un **blocco mapping**: nella forma flow
-    (``pointer: {start: 0.3}``) la prima chiave sta sulla riga del blocco
-    stesso, e la riga nuova finirebbe *sopra* di esso — fuori dal blocco che
-    doveva riceverla, con l'indentazione di una chiave figlia. Li' e' meglio
-    nessun fix che un fix che rompe il documento."""
-    entry = doc.entry(path)
-    if entry is None:
+    """Una chiave in piu', la prima di un blocco (``_first_key``)."""
+    edit = _first_key(doc, path, text)
+    if edit is None:
         return None
-    value = doc.get(path)
-    if isinstance(value, dict) and value:
-        first_child = doc.entry(path + (next(iter(value)),))
-        if first_child is not None and first_child.key_span is not None:
-            ks = first_child.key_span
-            if (entry.key_span is not None
-                    and ks.start_line == entry.key_span.start_line):
-                return None      # forma flow: niente riga su cui appendersi
-            return _action(title, uri,
-                           [_insert(ks.start_line, 0,
-                                    " " * ks.start_col + text + "\n")],
-                           types.CodeActionKind.QuickFix, [diag])
-    return None
+    return _action(title, uri, [edit], types.CodeActionKind.QuickFix, [diag])
 
 
 def _flatten_wrapper_action(doc: Document, uri: str, path: KeyPath,
                             diag: types.Diagnostic) -> Optional[types.CodeAction]:
     cfg = doc.get(path)
     entry = doc.entry(path)
-    if not isinstance(cfg, dict) or entry is None or entry.key_span is None:
+    if (not isinstance(cfg, dict) or entry is None or entry.key_span is None
+            or doc.through_alias(path)):
         return None
     inner: Any = cfg.get("rand", cfg.get("cps"))
     if isinstance(inner, dict) and "cps" in inner:
@@ -606,22 +630,18 @@ def _flatten_wrapper_action(doc: Document, uri: str, path: KeyPath,
     merged = {k: v for k, v in cfg.items() if k not in ("rand", "cps")}
     for k, v in inner.items():
         merged.setdefault(k, v)
-    indent = " " * (entry.key_span.start_col + 2)
-    lines = []
-    for k, v in merged.items():
-        if isinstance(v, dict):
-            return None  # annidamenti ulteriori: meglio a mano
-        lines.append(f"{indent}{k}: {yaml_flow(v)}")
-    new_text = "\n" + "\n".join(lines) + "\n"
-    end_line = _block_end(doc, entry)
-    return _action(
-        "Migra al modello piatto (base/range diretti)", uri,
-        [types.TextEdit(
-            range=types.Range(start=_pos(entry.key_span.start_line,
-                                         entry.key_span.end_col + 1),
-                              end=_pos(end_line, 0)),
-            new_text=new_text)],
-        types.CodeActionKind.QuickFix, [diag])
+    if any(isinstance(v, dict) for v in merged.values()):
+        return None  # annidamenti ulteriori: meglio a mano
+    if doc.in_flow(path):
+        edit = _edit(doc.written_span(entry), yaml_flow(merged))
+    else:
+        indent = " " * (entry.key_span.start_col + 2)
+        edit = _edit(Span(entry.key_span.start_line, entry.key_span.end_col + 1,
+                          _block_end(doc, entry), 0),
+                     "\n" + "".join(f"{indent}{k}: {yaml_flow(v)}\n"
+                                    for k, v in merged.items()))
+    return _action("Migra al modello piatto (base/range diretti)", uri, [edit],
+                   types.CodeActionKind.QuickFix, [diag])
 
 
 # ---------------------------------------------------------------------------
