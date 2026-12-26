@@ -27,7 +27,7 @@ l'editor taceva su cio' che il parser dell'engine rifiuta con
 all'engine, che granstudies porta con se' (submodule + patch di
 ``VOLUME_MAX_DB``): e' sempre il runtime, guardato un livello piu' sotto.
 """
-import importlib
+import ast
 import re
 from pathlib import Path
 
@@ -333,46 +333,77 @@ def test_i_due_path_del_blocco_voices_restano_fuori_dagli_schema():
     """``voices.num_voices`` e ``voices.scatter`` non hanno una
     ``ParameterSpec``: i loro default (1 e 0.0) vivono in
     ``pge.controllers.voices_controller.VoicesController`` (PGE #284). Sono
-    percio' gli unici due default che il test sopra non copre: li si chiede al
-    controller, costruito senza blocco ``voices:``."""
+    percio' gli unici due default che il test sopra non copre: li chiede al
+    controller il test qui sotto."""
+    specs = _specs()
+    assert "voices.num_voices" not in specs
+    assert "voices.scatter" not in specs
+    assert EI.PARAMS["voices.num_voices"].default == 1
+    assert EI.PARAMS["voices.scatter"].default == 0.0
+
+
+@needs_runtime
+def test_i_default_di_voices_sono_quelli_del_controller():
+    """Il controller importa numpy, che gl-ls non ha fra le dipendenze: dove
+    manca, questo confronto si salta invece di cadere."""
+    pytest.importorskip("numpy", reason="VoicesController importa numpy")
     from pge.controllers.voices_controller import (  # type: ignore
         VoicesController,
     )
 
-    specs = _specs()
-    assert "voices.num_voices" not in specs
-    assert "voices.scatter" not in specs
     voci = VoicesController({}, None)
     assert EI.PARAMS["voices.num_voices"].default == voci.num_voices.value == 1
     assert EI.PARAMS["voices.scatter"].default == voci.scatter.value == 0.0
 
 
-def _esiste(indirizzo: str) -> bool:
-    """``pge.a.b.C`` porta a un modulo o a un nome dentro un modulo."""
-    parti = indirizzo.split(".")
-    for taglio in range(len(parti), 0, -1):
-        try:
-            nodo = importlib.import_module(".".join(parti[:taglio]))
-        except ImportError:
-            continue
-        for nome in parti[taglio:]:
-            if not hasattr(nodo, nome):
-                return False
-            nodo = getattr(nodo, nome)
+def _nomi(nodo: ast.stmt) -> set:
+    """I nomi che un'istruzione lascia nel suo modulo (o nella sua classe)."""
+    if isinstance(nodo, (ast.ClassDef, ast.FunctionDef)):
+        return {nodo.name}
+    if isinstance(nodo, (ast.Import, ast.ImportFrom)):
+        return {a.asname or a.name for a in nodo.names}
+    bersagli = (nodo.targets if isinstance(nodo, ast.Assign)
+                else [nodo.target] if isinstance(nodo, ast.AnnAssign) else [])
+    return {b.id for b in bersagli if isinstance(b, ast.Name)}
+
+
+def _esiste(indirizzo: str, src: Path) -> bool:
+    """``pge.a.b.C`` porta a un modulo o a un nome dentro un modulo.
+
+    Si legge il sorgente, non si importa: mezzo engine importa numpy, che
+    gl-ls non ha, e un modulo che non si riesce a importare non e' un modulo
+    che non c'e'."""
+    parti, qui = indirizzo.split("."), src
+    while parti and (qui / parti[0]).is_dir():
+        qui = qui / parti.pop(0)
+    modulo = qui / "__init__.py"
+    if parti and (qui / f"{parti[0]}.py").exists():
+        modulo = qui / f"{parti.pop(0)}.py"
+    if not parti:
         return True
-    return False
+    if not modulo.exists():
+        return False
+    corpo = ast.parse(modulo.read_text(encoding="utf-8")).body
+    for nome in parti:
+        trovati = [n for n in corpo if nome in _nomi(n)]
+        if not trovati:
+            return False
+        corpo = getattr(trovati[-1], "body", [])
+    return True
 
 
 @needs_runtime
 def test_gli_indirizzi_dell_engine_nei_commenti_esistono():
     """Lo snapshot si riallinea a mano seguendo questi indirizzi: uno che non
     c'e' piu' manda a cercare i numeri dove non sono (gl-ls #62)."""
-    _engine()   # mette ``engine/src`` in cammino
+    import pge  # type: ignore  # in cammino da quando c'e' granstudies
+
+    src = Path(pge.__file__).parents[1]
     morti = {
         f"{sorgente.name}: {indirizzo}"
         for sorgente in Path(EI.__file__).parent.glob("*.py")
         for indirizzo in re.findall(r"``(pge(?:\.\w+)+)",
                                     sorgente.read_text(encoding="utf-8"))
-        if not _esiste(indirizzo)
+        if not _esiste(indirizzo, src)
     }
     assert not morti, f"indirizzi che l'engine non ha piu': {sorted(morti)}"
