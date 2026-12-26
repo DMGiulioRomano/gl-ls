@@ -149,7 +149,7 @@ def complete(
                 or _complete_value(doc, m, path, key, file_dir))
     if mode == "item":
         return (_enumerated_items(doc, m, path, line)
-                or _complete_item(m, path))
+                or _complete_item(doc, m, path))
     return _complete_key(doc, m, path, line)
 
 
@@ -173,7 +173,7 @@ def _complete_key(doc: yamlpos.Document, m: StudyModel,
 
     # contesti a chiavi dinamiche
     if ctx == "stack":
-        for name, ax in m.axes.items():
+        for name, ax in zip(_axis_names(doc, m), m.axes.values()):
             if name in present:
                 continue
             items.append(_item(
@@ -390,13 +390,20 @@ def _enumerated_items(doc: yamlpos.Document, m: StudyModel, path: Tuple[str, ...
             for v in dom.values]
 
 
-def _complete_item(m: StudyModel, path: Tuple[str, ...]) -> List[types.CompletionItem]:
+def _axis_names(doc: yamlpos.Document, m: StudyModel) -> List[str]:
+    """I nomi d'asse com'erano scritti: ``on:`` nei dati e' ``True``."""
+    return [str(doc.written_path(("axes", name))[-1]) for name in m.axes]
+
+
+def _complete_item(doc: yamlpos.Document, m: StudyModel,
+                   path: Tuple[str, ...]) -> List[types.CompletionItem]:
     # item di lista: orderings -> nomi d'asse
     if path and path[-1] == "orderings":
+        names = _axis_names(doc, m)
         return [
-            _item(f"[{', '.join(m.axes)}]", "Permutazione completa degli assi.",
+            _item(f"[{', '.join(names)}]", "Permutazione completa degli assi.",
                   types.CompletionItemKind.Value, sort="1")
-        ] + [_item(name, "", types.CompletionItemKind.Class, sort="2") for name in m.axes]
+        ] + [_item(name, "", types.CompletionItemKind.Class, sort="2") for name in names]
     if path and path[-1] == "orders":
         return [_item(str(i), f"Ordine {i}: {'un asse alla volta' if i == 1 else f'{i}-uple di assi'}.",
                       types.CompletionItemKind.Value, sort="1")

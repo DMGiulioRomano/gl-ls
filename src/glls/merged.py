@@ -63,9 +63,16 @@ class StreamView:
     def anchor(self, path: KeyPath) -> KeyPath:
         """Dove sta ``path`` nel file: l'override se l'ha scritta lui, poi il
         documento, poi il contenitore piu' vicino."""
-        keys = tuple(p for p in path if not isinstance(p, int))
-        idx = path[len(keys):]
+        # gli indici cominciano dove il documento ha una lista: un intero puo'
+        # essere anche una chiave (``1:``)
+        node: Any = self.data
+        n = 0
+        while n < len(path) and not isinstance(node, list):
+            node = node.get(path[n]) if isinstance(node, dict) else None
+            n += 1
+        keys, idx = path[:n], path[n:]
         for cand in (self.origin.get(keys), keys):
+            cand = self.doc.written_path(cand) if cand is not None else None
             if cand is not None and self.doc.entry(cand) is not None:
                 full = cand + idx
                 return full if self.doc.entry(full) is not None else cand

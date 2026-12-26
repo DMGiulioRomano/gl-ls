@@ -167,6 +167,15 @@ class Document:
                     return path[-1]
         return None
 
+    def written_path(self, path: KeyPath) -> KeyPath:
+        """``path`` con le chiavi com'erano scritte, cioe' come le tiene
+        ``entries``. Una chiave che nel testo non si ritrova resta com'e'."""
+        out: KeyPath = ()
+        for key in path:
+            written = self.written_key(out, key)
+            out += (key if written is None else written,)
+        return out
+
     # ------------------------------------------------------------------
     def path_at(self, line: int, col: int) -> Tuple[KeyPath, str]:
         """(path, dove) del nodo piu' profondo che contiene la posizione.

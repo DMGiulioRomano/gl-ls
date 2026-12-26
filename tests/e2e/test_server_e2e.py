@@ -553,3 +553,17 @@ def test_hover_secondi_reali_del_loop_normalizzato(client, tmp_path):
         "position": {"line": line, "character": 16},
     })
     assert "2.00 s" in h["contents"]["value"]
+
+
+@pytest.mark.parametrize("nome", ["1", "on", "null", "2020-01-02"])
+def test_un_nome_non_testuale_non_ferma_la_diagnostica(client, nome):
+    """gl-ls #73: la modifica che introduce il nome pubblica le segnalazioni
+    del testo nuovo, invece di lasciare nell'editor quelle vecchie."""
+    uri = f"file:///tmp/nome_{nome}.yml"
+    assert client.open(uri, STUDY) == []
+    rotto = STUDY.replace(
+        "axes:\n", f"basee: 1\naxes:\n  {nome}: {{baseline: 1, base: 1, "
+                   "values: [1, 2]}\n")
+    diags = client.change(uri, rotto, 2)
+    codici = {d["code"] for d in diags}
+    assert {"unknown-key", "unknown-path", "multi-generator"} <= codici

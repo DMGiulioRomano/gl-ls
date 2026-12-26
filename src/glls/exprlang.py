@@ -29,7 +29,7 @@ from __future__ import annotations
 import ast
 import math
 import operator
-from typing import Any, Dict, Mapping, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Tuple
 
 _MAX_POW_EXP = 128
 _MAX_POW_BASE = 1e9
@@ -131,6 +131,26 @@ _NODE_KEYS = frozenset({"expr", "let"})
 _MAX_LET_DEPTH = 8
 
 
+def sorted_keys(keys: Iterable[Any]) -> List[Any]:
+    """Le chiavi di un mapping in ordine, anche di tipi diversi: prima quelle
+    testuali, in ordine alfabetico, poi le altre.
+
+    Una chiave YAML non e' per forza testo — ``1:``, ``on:``, ``null:`` e
+    ``2020-01-02:`` sono ``int``, ``bool``, ``None`` e ``date`` — e un
+    ``sorted`` nudo su tipi misti solleva (gl-ls #73)."""
+    return sorted(keys, key=lambda k: (not isinstance(k, str), str(k)))
+
+
+def _unknown_name(name: str, scope: Iterable[Any]) -> ValueError:
+    """L'errore di un nome che lo scope non ha, con quelli che ha.
+
+    Un nome di ``let`` che non e' testo resta fuori dall'elenco: nessuna
+    espressione lo raggiunge (``1``, li', e' il numero)."""
+    names = ", ".join(sorted({n for n in scope if isinstance(n, str)}
+                             | CONSTANT_NAMES))
+    return ValueError(f"expr: nome ignoto '{name}' (disponibili: {names}).")
+
+
 def is_expr_node(spec: Any) -> bool:
     return isinstance(spec, dict) and "expr" in spec
 
@@ -185,7 +205,7 @@ def parse_expr_node(
     extra = set(spec) - _NODE_KEYS
     if extra:
         raise ValueError(
-            f"nodo-expr: chiavi non ammesse {sorted(extra)} (solo expr/let)."
+            f"nodo-expr: chiavi non ammesse {sorted_keys(extra)} (solo expr/let)."
         )
     text = spec["expr"]
     if not isinstance(text, str):
@@ -412,8 +432,7 @@ def _eval(node: ast.AST, scope: Mapping[str, Any]) -> Any:
             return v
         if node.id in _CONSTANTS:
             return _CONSTANTS[node.id]
-        names = ", ".join(sorted(set(scope) | set(_CONSTANTS))) or "nessuno"
-        raise ValueError(f"expr: nome ignoto '{node.id}' (disponibili: {names}).")
+        raise _unknown_name(node.id, scope)
     if isinstance(node, ast.Subscript):
         return _subscript(node, scope)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
@@ -459,8 +478,7 @@ def _subscript(node: ast.Subscript, scope: Mapping[str, Any]) -> Any:
         )
     name = node.value.id
     if name not in scope:
-        names = ", ".join(sorted(set(scope) | set(_CONSTANTS))) or "nessuno"
-        raise ValueError(f"expr: nome ignoto '{name}' (disponibili: {names}).")
+        raise _unknown_name(name, scope)
     corredo = _checked(name, scope[name])
     if not is_corredo(corredo):
         raise ValueError(
@@ -527,8 +545,7 @@ def _len(node: ast.Call, scope: Mapping[str, Any]) -> int:
         )
     name = arg.id
     if name not in scope:
-        names = ", ".join(sorted(set(scope) | set(_CONSTANTS))) or "nessuno"
-        raise ValueError(f"expr: nome ignoto '{name}' (disponibili: {names}).")
+        raise _unknown_name(name, scope)
     v = _checked(name, scope[name])
     if not is_corredo(v):
         che = "uno scalare" if _is_scalar(v) else "un envelope"

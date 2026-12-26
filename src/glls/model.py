@@ -315,12 +315,12 @@ class OverEntry:
 
     path: str
     strategy: Any = None
-    doc_keys: List[str] = field(default_factory=list)
+    doc_keys: List[Any] = field(default_factory=list)
     marker_keys: Dict[str, str] = field(default_factory=dict)
-    whole_key: Optional[str] = None
+    whole_key: Any = None
     # chiave documento -> key-path sotto ``spread`` (("over", chiave) per la
     # forma annidata, (chiave,) per una dotted ``over.<path>`` al primo livello)
-    doc_key_paths: Dict[str, Tuple[str, ...]] = field(default_factory=dict)
+    doc_key_paths: Dict[Any, KeyPath] = field(default_factory=dict)
 
 
 def split_spread_over_key(key: Any) -> Optional[str]:
@@ -332,7 +332,7 @@ def split_spread_over_key(key: Any) -> Optional[str]:
     return None
 
 
-def over_items(spread: Dict[str, Any]) -> List[Tuple[str, Any, Tuple[str, ...]]]:
+def over_items(spread: Dict[str, Any]) -> List[Tuple[str, Any, KeyPath]]:
     """Le entry di ``over`` effettive di un blocco spread, in ordine di
     documento: ``(chiave-over, valore, key-path documento sotto spread)``.
 
@@ -340,14 +340,14 @@ def over_items(spread: Dict[str, Any]) -> List[Tuple[str, Any, Tuple[str, ...]]]
     ``over.<path>`` al primo livello di ``spread:`` — le due forme sono
     equivalenti e si fondono nello stesso dict (``_expand_spread_dotted``).
     """
-    items: List[Tuple[str, Any, Tuple[str, ...]]] = []
+    items: List[Tuple[str, Any, KeyPath]] = []
     for key, value in spread.items():
         rest = split_spread_over_key(key)
         if rest is not None:
             items.append((rest, value, (key,)))
         elif key == "over" and isinstance(value, dict):
             for ok, ov in value.items():
-                items.append((str(ok), ov, ("over", str(ok))))
+                items.append((str(ok), ov, ("over", ok)))
     return items
 
 
@@ -375,7 +375,7 @@ def expand_over(over: Dict[str, Any]) -> Dict[str, OverEntry]:
 
 
 def expand_over_items(
-    items: List[Tuple[str, Any, Tuple[str, ...]]]
+    items: List[Tuple[str, Any, KeyPath]]
 ) -> Dict[str, OverEntry]:
     """Come ``expand_over``, su entry gia' raccolte da ``over_items`` — cosi'
     i frammenti dotted ``over.<path>`` al primo livello di ``spread:`` si
