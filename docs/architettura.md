@@ -49,8 +49,9 @@ Tre strati, tutti puri e testabili senza LSP:
   (`test_snapshot_granstudies.py`) che confronta path e bounds col runtime
   quando e' importabile e in CI si salta.
 - **La verifica dev'essere totale, o guarda dove il drift non c'e'**. Il primo
-  giro chiedeva a granstudies, che pero' indicizza dodici dei ventisette path
-  dello snapshot: i quindici fuori non erano confrontati con niente, e li' sono
+  giro chiedeva a granstudies, che pero' non indicizza tutti i path dello
+  snapshot (l'elenco di quelli fuori lo tiene il test, `FUORI_DAL_RUNTIME`):
+  quelli non erano confrontati con niente, e li' sono
   rimasti per un giro quattro bounds sbagliati. Erano le chiavi `_range` — la
   banda della randomizzazione per grano — prese dai bounds del *valore* invece
   che da quelli della banda: `min_range`/`max_range` sono altri numeri e molto
@@ -218,6 +219,16 @@ Tre strati, tutti puri e testabili senza LSP:
   guardie sul movimento (`axis-not-moved`, `axis-one-per-stream`) nel runtime
   sono errori della generazione, non del parse: qui sono errori anche loro,
   perche' il comando fallisce comunque.
+- **Sotto `loop_unit: normalized` cambiano i bounds, non solo l'unita'** (gl-ls
+  #54). I 0.005 secondi di `loop_dur` confrontati con una frazione rifiutavano
+  `0.003`, che su un file di 10 s sono 30 ms. La prima lettura era che senza la
+  durata del file non si potesse confrontare niente; il runtime ha trovato due
+  cose che dalla durata non dipendono, e qui si rispecchiano: il tetto e' la fine
+  del file, cioe' **1**, e il segno non cambia, cioe' il minimo e' **0** — anche
+  per `loop_dur`, dove e' piu' largo del vero. Il dominio si sostituisce in
+  `info_for`, come per le bande `relative`, quindi hover e diagnostica dicono la
+  stessa cosa. `pointer.start` ha solo il minimo: oltre la fine l'engine rientra
+  col modulo. Una `loop_unit` fuori vocabolario non confronta nulla.
 - **Una posizione normalizzata si legge sulla durata del sample** (gl-ls #48).
   Sotto `loop_unit: normalized` `start`/`loop_*` sono frazioni della durata del
   *sample* — non della `duration` dello stream, che e' il riferimento
@@ -262,7 +273,10 @@ Tre strati, tutti puri e testabili senza LSP:
 - Il riscala della duration tocca gli envelope in forma lista e dict
   (`points`, con `time_mode` locale rispettato) e l'`end_time` dei compatti;
   non i `values` di spread (semantica ambigua).
-- I bounds dinamici dell'engine (`loop_* <= sample_dur`) non sono verificati.
+- I bounds dinamici dell'engine (`loop_* <= sample_dur`) non sono verificati
+  **in secondi**. Sotto `loop_unit: normalized` si': vedi la decisione sopra.
+  Resta fuori `loop_dur: 0`, che il motore rifiuta su qualunque file e
+  granstudies lascia passare.
   La durata del sample gl-ls ora la sa leggere (la usa l'inlay delle posizioni
   normalizzate), ma la diagnostica guarda il documento e basta: una regola che
   dipende da un file che cambia senza che il documento cambi darebbe errori
@@ -281,6 +295,9 @@ Tre strati, tutti puri e testabili senza LSP:
   `StreamContext`, non parametri del registry). Il minimo a 0 e' strutturale —
   una posizione in un file non e' negativa, la timeline comincia a zero — ed e'
   l'unico posto dove gl-ls e' piu' stretto del runtime.
+- La `loop_unit` che si legge per i valori di un asse e' quella di ogni stream;
+  `grain.duration_unit` e `grain.duration_range_unit` restano invece quelle del
+  documento.
 - Un `loop_unit` scritto per **path puntato** (`base.pointer.loop_unit` in
   `spread.over`/`versions:`) non viene visto dal rilievo sulla migrazione, che
   quindi darebbe un falso positivo. E' il limite del gemello runtime, accettato

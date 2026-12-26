@@ -21,7 +21,9 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 - bounds engine su `baseline`, `values` e sugli envelope di `base.*`
   (density da 0.01 in su, volume [-120, 24], ...), compreso il floor di
   `grain.duration` a **1 campione** (`1/output_sr`), quello dell'engine —
-  granulation-studies non ne impone piu' uno suo (gl-ls #47);
+  granulation-studies non ne impone piu' uno suo (gl-ls #47). Le posizioni nel
+  sample si confrontano nell'unita' in vigore: sotto `loop_unit: normalized`
+  `loop_*` stanno in [0, 1], frazioni del file, e non nei minimi in secondi;
 - **grafie di registry** scambiate per chiavi YAML (`num_voices` invece di
   `voices.num_voices`, `pointer.deviation` invece di `pointer.offset_range`):
   l'unico errore di questa famiglia che a runtime resta muto — l'override

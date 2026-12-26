@@ -205,12 +205,16 @@ class StudyModel:
         data = self.doc.data if isinstance(self.doc.data, dict) else {}
         return lookup(data, ("base",) + segs)
 
+    def declared_loop_unit(self, stream: Optional[str] = None) -> Any:
+        """``pointer.loop_unit`` com'e' scritta, valida o no (None = assente)."""
+        return self._engine_value(stream, ("pointer", "loop_unit"))
+
     def loop_unit_for(self, stream: Optional[str] = None) -> Optional[str]:
         """``pointer.loop_unit`` in vigore per uno stream (o per il documento).
 
         None se non dichiarata — cioe' ``seconds``, da PGE v9 senza piu'
         ereditarieta' da ``time_mode`` — o se non e' una stringa."""
-        v = self._engine_value(stream, ("pointer", "loop_unit"))
+        v = self.declared_loop_unit(stream)
         return v if isinstance(v, str) else None
 
     def range_unit_for(self, stream: Optional[str] = None,

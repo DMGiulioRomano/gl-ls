@@ -81,10 +81,11 @@ def test_solo_le_posizioni_cambiano_unita():
     assert EI.info_for("density", "normalized") is EI.PARAMS["density"]
 
 
-def test_i_bounds_restano_quelli_dichiarati():
+def test_anche_i_bounds_sono_frazioni():
+    """0.005 sono secondi, e il tetto e' la fine del file (gl-ls #54)."""
     info = EI.info_for("pointer.loop_dur", "normalized")
-    base = EI.PARAMS["pointer.loop_dur"]
-    assert (info.min, info.max, info.default) == (base.min, base.max, base.default)
+    assert (info.min, info.max) == (0, 1)
+    assert info.default == EI.PARAMS["pointer.loop_dur"].default
 
 
 # --- l'inlay -----------------------------------------------------------------

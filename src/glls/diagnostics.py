@@ -12,7 +12,7 @@ import copy
 import difflib
 import itertools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from lsprotocol import types
@@ -245,7 +245,7 @@ def _check_stack_duration(bag: Bag, doc: Document, m: StudyModel) -> None:
 # base, e una frazione non ha unita' da convertire — l'engine la lascia com'e'
 # scritta, e convertirla qui portava ``2.0`` sotto ``samples`` a ``4.2e-05``,
 # dentro i bounds, dove l'engine si ferma. La condizione la porta
-# ``range_relative`` (``_range_relative``), letta per blocco.
+# ``_Units.range_relative``, letta per blocco.
 _UNIT_SCALED = frozenset({"grain.duration", "grain.duration_range", "grain.iot"})
 
 
@@ -284,26 +284,48 @@ def _range_relative(doc: Document, bpath: KeyPath) -> bool:
     return EI.range_unit_is_relative(doc.get(bpath + key))
 
 
+@dataclass(frozen=True)
+class _Units:
+    """Le unita' in cui un blocco engine scrive i suoi valori."""
+
+    grain: Optional[str] = None           # _grain_unit
+    range_relative: bool = False          # _range_relative
+    loop: Any = None                      # pointer.loop_unit com'e' scritta
+
+
+def _units_of(doc: Document, m: StudyModel, bpath: KeyPath) -> _Units:
+    """Le unita' in vigore nel blocco ``bpath`` (``base`` o ``streams.*.base``)."""
+    stream = str(bpath[1]) if bpath[:1] == ("streams",) else None
+    return _Units(_grain_unit(doc, bpath), _range_relative(doc, bpath),
+                  m.declared_loop_unit(stream))
+
+
 def _check_bounds_value(
     bag: Bag, path: KeyPath, engine_path: str, v: Any, label: str,
-    grain_unit: Optional[str] = None, range_relative: bool = False,
-) -> None:
-    """Confronto coi bounds engine, che vivono in **secondi**.
+    units: _Units = _Units(),
+) -> bool:
+    """Confronto coi bounds engine, che vivono in **secondi**. ``True`` se ha
+    segnalato qualcosa.
 
-    ``grain_unit`` e' l'unita' dichiarata dal blocco (``samples`` |
+    ``units.grain`` e' l'unita' dichiarata dal blocco (``samples`` |
     ``milliseconds``): sui path che l'engine riscala il valore va portato in
     secondi prima del confronto, e il messaggio porta entrambi i numeri.
 
-    ``range_relative`` dice che nel blocco la banda governata da una
+    ``units.range_relative`` dice che nel blocco la banda governata da una
     ``<param>_range_unit`` e' una frazione della base: su quel path i bounds
     sono il dominio relativo (``RELATIVE_RANGE_BOUNDS``, che *sostituisce*
-    quello assoluto) e nessuna unita' converte il numero."""
-    relative = range_relative and engine_path in EI.RANGE_UNIT_PATHS
+    quello assoluto) e nessuna unita' converte il numero.
+
+    ``units.loop`` e' la ``pointer.loop_unit`` in vigore: sotto ``normalized``
+    una posizione nel sample e' una frazione, e anche li' il dominio si
+    sostituisce (``EI.info_for``), perche' il fattore — la durata del file —
+    non si conosce."""
+    relative = units.range_relative and engine_path in EI.RANGE_UNIT_PATHS
     b = EI.bounds_for(engine_path,
-                      EI.RANGE_UNIT_RELATIVE if relative else None)
+                      EI.RANGE_UNIT_RELATIVE if relative else None, units.loop)
     n = _num(v)
     if b is None or n is None:
-        return
+        return False
     if engine_path in EI.WRAPPING_PATHS:
         # ``pointer.position`` rientra a capo (``WRAPPING_PARAMETERS``): un
         # valore finito fuori da [0, 1] e' valido. Un non-finito no, ed e'
@@ -314,15 +336,18 @@ def _check_bounds_value(
                     "rientra a capo della finestra, ma un .nan o un .inf "
                     "e' un errore di bounds dell'engine.",
                     code="out-of-bounds", prefer_value=True)
-        return
+            return True
+        return False
     note = ""
     if relative:
         note = (f" ({EI.RELATIVE_RANGE_UNIT}, "
                 f"{EI.RANGE_UNIT_PATHS[engine_path].split('.')[-1]}: "
                 f"{EI.RANGE_UNIT_RELATIVE})")
-    elif grain_unit is not None and engine_path in _UNIT_SCALED:
-        note = EI.unit_note(n, grain_unit)
-        n = n * EI.grain_duration_factor(grain_unit)
+    elif engine_path in EI.POSITION_PATHS and units.loop == "normalized":
+        note = f" ({EI.NORMALIZED_POSITION_UNIT}, loop_unit: normalized)"
+    elif units.grain is not None and engine_path in _UNIT_SCALED:
+        note = EI.unit_note(n, units.grain)
+        n = n * EI.grain_duration_factor(units.grain)
     lo, hi = b
     if (lo is not None and n < lo) or (hi is not None and n > hi):
         lo_s = "-∞" if lo is None else f"{lo:g}"
@@ -331,6 +356,8 @@ def _check_bounds_value(
                 f"{label}: {n:g}{note} fuori bounds [{lo_s}, {hi_s}] "
                 f"per '{engine_path}'.",
                 code="out-of-bounds", prefer_value=True)
+        return True
+    return False
 
 
 def _registry_spelling(bag: Bag, path: KeyPath, name: str, prefix: str,
@@ -481,6 +508,16 @@ def _n_uncovered_streams(doc: Document, m: StudyModel, axis: str) -> List[str]:
     return out
 
 
+def _loop_units(m: StudyModel) -> List[Any]:
+    """Le ``loop_unit`` diverse in vigore fra gli stream (o nel documento)."""
+    out: List[Any] = []
+    for stream in list(m.streams) or [None]:
+        u = m.declared_loop_unit(stream)
+        if u not in out:
+            out.append(u)
+    return out
+
+
 def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
     axes = doc.get(("axes",))
     if not isinstance(axes, dict):
@@ -616,15 +653,18 @@ def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
         # quello risolto: 'path' esplicito o, se assente, la chiave dell'asse
         engine_path = cfg.get("path", name)
         if isinstance(engine_path, str):
-            grain_unit = _grain_unit(doc, ("base",))
-            range_relative = _range_relative(doc, ("base",))
+            units = _units_of(doc, m, ("base",))
+            grain_unit = units.grain
+            # l'asse sta nel documento, ma ogni stream lo legge con la sua
+            # ``loop_unit``: basta che uno solo rifiuti il valore
+            per_stream = [replace(units, loop=u) for u in _loop_units(m)]
             if "baseline" in cfg and enum is not None:
                 pass
             elif "baseline" in cfg:
-                _check_bounds_value(bag, apath + ("baseline",), engine_path,
-                                    cfg.get("baseline"), f"Asse '{name}' baseline",
-                                    grain_unit=grain_unit,
-                                    range_relative=range_relative)
+                any(_check_bounds_value(bag, apath + ("baseline",), engine_path,
+                                        cfg.get("baseline"),
+                                        f"Asse '{name}' baseline", u)
+                    for u in per_stream)
             elif engine_path == "grain.duration" and grain_unit is not None:
                 # Il default engine (0.05) e' in secondi e non viene convertito:
                 # finirebbe a valle come 0.05 campioni / 0.05 ms, sempre sotto
@@ -648,10 +688,10 @@ def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
                         data={"fix": {"kind": "add-baseline", "path": list(apath)}})
             if isinstance(vals, list):
                 for i, v in enumerate(vals):
-                    _check_bounds_value(bag, apath + ("values", i), engine_path, v,
-                                        f"Asse '{name}' values[{i}]",
-                                        grain_unit=grain_unit,
-                                        range_relative=range_relative)
+                    any(_check_bounds_value(bag, apath + ("values", i),
+                                            engine_path, v,
+                                            f"Asse '{name}' values[{i}]", u)
+                        for u in per_stream)
 
 
 # ---------------------------------------------------------------------------
@@ -952,9 +992,8 @@ def _zone_last_time(zone: Any) -> Optional[float]:
 
 def _check_bp_group(bag: Bag, path: KeyPath, group: Any, label: str,
                     engine_path: Optional[str] = None,
-                    grain_unit: Optional[str] = None,
-                    prev_time: Optional[float] = None,
-                    range_relative: bool = False) -> None:
+                    units: _Units = _Units(),
+                    prev_time: Optional[float] = None) -> None:
     """I vincoli del BP group, piu' i bounds sui suoi punti.
 
     ``interp`` dell'insieme chiuso (fuori -> ``InvalidFieldValueError`` lato
@@ -1014,9 +1053,7 @@ def _check_bp_group(bag: Bag, path: KeyPath, group: Any, label: str,
             y = _num(p[1])
             if y is not None:
                 _check_bounds_value(bag, ppath, engine_path, y,
-                                    f"{engine_path} t={p[0]!r}",
-                                    grain_unit=grain_unit,
-                                    range_relative=range_relative)
+                                    f"{engine_path} t={p[0]!r}", units)
     first = _num(points[0][0]) if points and points[0] else None
     if prev_time is not None and first is not None and first <= prev_time:
         bag.add(path + (0, 0),
@@ -1030,8 +1067,7 @@ def _check_bp_group(bag: Bag, path: KeyPath, group: Any, label: str,
 
 def _check_bp_groups(bag: Bag, path: KeyPath, form: Any, label: str,
                      engine_path: Optional[str] = None,
-                     grain_unit: Optional[str] = None,
-                     range_relative: bool = False) -> bool:
+                     units: _Units = _Units()) -> bool:
     """Valida i BP group di un envelope, diretto o misto. True se ce n'erano.
 
     Forma **diretta**: l'envelope *e'* un gruppo (una sola macrozona). Forma
@@ -1040,8 +1076,7 @@ def _check_bp_groups(bag: Bag, path: KeyPath, form: Any, label: str,
     forma i controlli pensati per i breakpoint nudi — i tempi qui sono
     assoluti."""
     if looks_like_bp_group(form):
-        _check_bp_group(bag, path, form, label, engine_path, grain_unit,
-                        range_relative=range_relative)
+        _check_bp_group(bag, path, form, label, engine_path, units)
         return True
     if not isinstance(form, (list, tuple)):
         return False
@@ -1065,8 +1100,7 @@ def _check_bp_groups(bag: Bag, path: KeyPath, form: Any, label: str,
     for i, zone in enumerate(form):
         if looks_like_bp_group(zone):
             _check_bp_group(bag, path + (i,), zone, f"{label} zona {i}",
-                            engine_path, grain_unit, prev_time=prev,
-                            range_relative=range_relative)
+                            engine_path, units, prev_time=prev)
         last = _zone_last_time(zone)
         if last is not None:
             prev = last
@@ -2075,8 +2109,7 @@ def _check_engine_block(bag: Bag, doc: Document, m: StudyModel,
                     "cavallo della fine del file usa loop_dur.",
                     code="loop-order", prefer_value=True)
     # bounds sui parametri noti (scalari ed envelope)
-    grain_unit = _grain_unit(doc, bpath)
-    range_relative = _range_relative(doc, bpath)
+    units = _units_of(doc, m, bpath)
     for dotted, info in EI.PARAMS.items():
         parts = tuple(dotted.split("."))
         if parts[0] in ("onset", "duration") and len(parts) == 1:
@@ -2091,9 +2124,7 @@ def _check_engine_block(bag: Bag, doc: Document, m: StudyModel,
         v = doc.get(bpath + parts)
         if v is None:
             continue
-        _check_param_bounds(bag, bpath + parts, dotted, v, m,
-                            grain_unit=grain_unit,
-                            range_relative=range_relative)
+        _check_param_bounds(bag, bpath + parts, dotted, v, m, units)
 
 
 # ---------------------------------------------------------------------------
@@ -3069,17 +3100,14 @@ def _loop_unit_anchor(doc: Document, site: KeyPath) -> KeyPath:
 
 
 def _check_param_bounds(bag: Bag, path: KeyPath, dotted: str, v: Any,
-                        m: StudyModel, grain_unit: Optional[str] = None,
-                        range_relative: bool = False) -> None:
+                        m: StudyModel, units: _Units = _Units()) -> None:
     if _num(v) is not None:
-        _check_bounds_value(bag, path, dotted, v, dotted, grain_unit=grain_unit,
-                            range_relative=range_relative)
+        _check_bounds_value(bag, path, dotted, v, dotted, units)
         return
     # BP group, diretto o misto (PGE #64): i punti del gruppo vengono validati
     # e confrontati coi bounds la' dentro, sui loro tempi assoluti. Senza
     # questo ramo un gruppo passava muto e i suoi Y non venivano mai visti.
-    if _check_bp_groups(bag, path, v, dotted, dotted, grain_unit,
-                        range_relative):
+    if _check_bp_groups(bag, path, v, dotted, dotted, units):
         return
     pts: Optional[list] = None
     ppath = path
@@ -3090,8 +3118,7 @@ def _check_param_bounds(bag: Bag, path: KeyPath, dotted: str, v: Any,
     elif isinstance(v, dict) and isinstance(v.get("points"), list):
         pts = v["points"]
         ppath = path + ("points",)
-        if _check_bp_groups(bag, ppath, pts, dotted, dotted, grain_unit,
-                            range_relative):
+        if _check_bp_groups(bag, ppath, pts, dotted, dotted, units):
             return
     if not pts:
         return
@@ -3100,8 +3127,7 @@ def _check_param_bounds(bag: Bag, path: KeyPath, dotted: str, v: Any,
             y = _num(p[1])
             if y is not None:
                 _check_bounds_value(bag, ppath + (i,), dotted, y,
-                                    f"{dotted} t={p[0]!r}", grain_unit=grain_unit,
-                                    range_relative=range_relative)
+                                    f"{dotted} t={p[0]!r}", units)
             if len(p) == 3 and p[2] not in EI.INTERPOLATIONS:
                 bag.add(ppath + (i,),
                         f"{dotted}: type per-punto '{p[2]}' non valido "
@@ -3323,12 +3349,10 @@ def _fe_knob(bag: Bag, doc: Document, m: StudyModel, kp: KeyPath, name: str,
     _fe_second_generator(bag, doc, m, kp, name, patched, "for_each")
     dotted = name[len("base."):] if name.startswith("base.") else None
     if dotted in EI.PARAMS and isinstance(values, list):
-        grain_unit = _grain_unit(doc, ("base",))
-        range_relative = _range_relative(doc, ("base",))
+        units = _units_of(doc, m, ("base",))
         for i, v in enumerate(values):
             _check_bounds_value(bag, vpath + (i,), dotted, v,
-                                f"for_each['{name}'][{i}]", grain_unit=grain_unit,
-                                range_relative=range_relative)
+                                f"for_each['{name}'][{i}]", units)
     return True
 
 

@@ -168,7 +168,7 @@ PARAMS: Dict[str, ParamInfo] = {
 # La domanda di gl-ls #43 — «lo snapshot regge?» — non si risponde una volta:
 # si risponde ogni volta che l'engine si muove, e per rispondere serve sapere
 # *contro cosa* va confrontata ciascuna riga. Il primo giro l'aveva chiesto a
-# granstudies, che pero' indicizza dodici path su ventisette: nei quindici che
+# granstudies, che pero' non indicizza tutti i path di qui: in quelli che
 # restavano fuori sono rimasti per un giro quattro bounds sbagliati, tutti
 # nella direzione peggiore (l'editor muto su cio' che il parser rifiuta).
 #
@@ -257,9 +257,16 @@ NEEDS_BASELINE = frozenset(
 
 
 def bounds_for(path: str, range_unit: Optional[str] = None,
+               loop_unit: object = None,
                ) -> Optional[Tuple[Optional[float], Optional[float]]]:
-    """I bounds di un path engine; ``range_unit`` come in ``info_for``."""
-    info = info_for(path, range_unit=range_unit)
+    """I bounds di un path engine; ``range_unit`` e ``loop_unit`` come in
+    ``info_for``. Sotto una ``loop_unit`` fuori vocabolario una posizione non ha
+    bounds da confrontare: la chiave la rifiuta l'engine, e leggere il numero in
+    secondi sarebbe un'ipotesi."""
+    if (path in POSITION_PATHS and loop_unit is not None
+            and loop_unit not in LOOP_UNITS):
+        return None
+    info = info_for(path, loop_unit, range_unit)
     return (info.min, info.max) if info else None
 
 
@@ -421,15 +428,18 @@ POSITION_PATHS = frozenset(f"pointer.{k}" for k in LOOP_UNIT_SCOPE)
 NORMALIZED_POSITION_UNIT = "frazione della durata del sample"
 
 
-def info_for(dotted: str, loop_unit: Optional[str] = None,
+def info_for(dotted: str, loop_unit: object = None,
              range_unit: Optional[str] = None) -> Optional[ParamInfo]:
     """La riga di ``PARAMS`` letta con le unita' in vigore.
 
     Lo snapshot dichiara le posizioni in secondi, che e' il default: con
     ``loop_unit: normalized`` lo stesso numero e' una frazione del sample, e
     un hover che dicesse «s» su ``loop_end: 0.36`` affermerebbe il falso.
-    Li' solo l'unita' cambia: i bounds restano quelli dichiarati, il massimo
-    dinamico (la durata del sample) non si confronta comunque.
+    Cambiano anche i bounds (gl-ls #54, granstudies
+    ``bounds._sample_fraction_bounds``): il tetto e' la fine del file, che in
+    frazioni e' 1 qualunque sia la durata; il minimo resta 0, e per ``loop_dur``
+    lo **diventa**, perche' i suoi 0.005 secondi in frazioni dipendono dal file.
+    ``pointer.start`` non ha tetto: oltre la fine l'engine rientra col modulo.
 
     ``range_unit`` e' la grafia della ``<param>_range_unit`` che governa la
     banda ``dotted`` (``RANGE_UNIT_PATHS``). Sotto ``relative`` cambiano
@@ -443,7 +453,8 @@ def info_for(dotted: str, loop_unit: Optional[str] = None,
         return replace(info, min=lo, max=hi, unit=RELATIVE_RANGE_UNIT)
     if dotted not in POSITION_PATHS or loop_unit != "normalized":
         return info
-    return replace(info, unit=NORMALIZED_POSITION_UNIT)
+    return replace(info, min=0, max=None if dotted == "pointer.start" else 1,
+                   unit=NORMALIZED_POSITION_UNIT)
 
 # ---------------------------------------------------------------------------
 # L'unita' della banda: ``<param>_range_unit`` (PGE #267).
