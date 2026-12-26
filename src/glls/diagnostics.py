@@ -12,13 +12,21 @@ import copy
 import difflib
 import itertools
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from lsprotocol import types
 
 from . import engine_info as EI
 from .convert import as_num as _num
 from . import codes, engine_expr as EX, exprlang, for_each as FE, schema
+from .merged import (
+    DYNAMIC,
+    StreamView,
+    deep_merge as _deep_merge,
+    merged_spread as _merged_spread,
+    stream_views,
+)
 from .model import (
     AXES_RESERVED,
     GEN_MARKERS,
@@ -115,6 +123,7 @@ def collect(doc: Document, m: StudyModel) -> List[types.Diagnostic]:
 
     _check_root(bag, doc, m)
     _check_axes(bag, doc, m)
+    _check_enumerated_axes(bag, doc, m)
     _check_sweep(bag, doc, m, ("sweep",))
     _check_stack(bag, doc, m, ())
     _check_versions(bag, doc, m)
@@ -554,8 +563,14 @@ def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
                     "o una banda ('base'/'range'/'n').",
                     code="no-generator")
 
+        # un dominio enumerato ha regole sue, lette sul documento fuso per
+        # stream (``_check_enumerated_axes``): qui generatore, slot e bounds
+        # parlerebbero di numeri
+        enum = EI.enumerated_domain(cfg.get("path", name))
         walk = m.walk_for(name)
-        if markers == ["base"]:
+        if enum is not None:
+            pass
+        elif markers == ["base"]:
             _check_band(bag, doc, apath, cfg, f"Asse '{name}'")
             uncovered = ([] if "n" in cfg
                          else _n_uncovered_streams(doc, m, name))
@@ -581,16 +596,16 @@ def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
                     f"axes.{name}, oppure togli la camminata (stack.{name}).",
                     code="n-ownership")
 
-        if markers == ["ramp"]:
+        if markers == ["ramp"] and enum is None:
             _check_ramp(bag, apath + ("ramp",), cfg.get("ramp"), f"Asse '{name}'",
                         require_stop=True)
 
         # slot strutturali: valgono a prescindere dal path engine risolto
         # (il runtime li controlla prima del confronto bounds)
-        if "baseline" in cfg:
+        if "baseline" in cfg and enum is None:
             _check_structural_slot(bag, apath + ("baseline",), cfg.get("baseline"),
                                    f"Asse '{name}'", "baseline")
-        vals = cfg.get("values")
+        vals = cfg.get("values") if enum is None else None
         if isinstance(vals, list):
             for i, v in enumerate(vals):
                 _check_structural_slot(bag, apath + ("values", i), v,
@@ -603,7 +618,9 @@ def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
         if isinstance(engine_path, str):
             grain_unit = _grain_unit(doc, ("base",))
             range_relative = _range_relative(doc, ("base",))
-            if "baseline" in cfg:
+            if "baseline" in cfg and enum is not None:
+                pass
+            elif "baseline" in cfg:
                 _check_bounds_value(bag, apath + ("baseline",), engine_path,
                                     cfg.get("baseline"), f"Asse '{name}' baseline",
                                     grain_unit=grain_unit,
@@ -635,6 +652,181 @@ def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
                                         f"Asse '{name}' values[{i}]",
                                         grain_unit=grain_unit,
                                         range_relative=range_relative)
+
+
+# ---------------------------------------------------------------------------
+# Assi a dominio enumerato (gl-ls #56)
+
+
+@dataclass(frozen=True)
+class _Finding:
+    """Un rilievo prima di sapere quali stream lo condividono."""
+
+    path: KeyPath
+    message: str
+    code: str
+    fix: Optional[Dict[str, Any]] = None
+    prefer_value: bool = False
+
+
+def _check_enumerated_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
+    """Gli assi che elencano i propri valori (``EI.enumerated_domain``).
+
+    Nel runtime le regole stanno in tre posti — ``study_spec`` (dominio,
+    generatore, ``step``), ``envelope_sweep`` e ``stack`` (dove un nome non si
+    muove) — ma guardano tutte lo stesso oggetto, il documento **fuso** per
+    stream: e' un override che puo' portare lo ``step``, ridurre i nomi a uno o
+    passare a ``mode: envelope``. Un difetto del documento si ripresenta uguale
+    in ogni stream: si dice una volta, e gli stream si nominano solo quando non
+    sono tutti."""
+    found: Dict[Tuple[KeyPath, str, str], Tuple[_Finding, List[str]]] = {}
+    views = stream_views(doc, m)
+    for view in views:
+        for f in _enumerated_findings(view):
+            _f, who = found.setdefault((f.path, f.code, f.message), (f, []))
+            who.append(str(view.stream))
+    for f, who in found.values():
+        quali = ("" if len(who) == len(views) else
+                 f" Stream: {', '.join(repr(s) for s in who)}.")
+        bag.add(f.path, f.message + quali, code=f.code,
+                data={"fix": f.fix} if f.fix else None,
+                prefer_value=f.prefer_value)
+
+
+def _enumerated_findings(view: StreamView) -> Iterator[_Finding]:
+    axes = view.data.get("axes")
+    if not isinstance(axes, dict):
+        return
+    stack = view.data.get("stack")
+    for name, cfg in axes.items():
+        if name in AXES_RESERVED or not isinstance(cfg, dict):
+            continue
+        dom = EI.enumerated_domain(cfg.get("path", name))
+        markers = [g for g in GEN_MARKERS if g in cfg]
+        if dom is None or len(markers) != 1:
+            continue      # zero o due generatori: l'ha gia' detto _check_axes
+        yield from _enumerated_values(view, name, cfg, dom, markers[0])
+        yield from _enumerated_interpolation(view, name, cfg, dom, axes)
+        if markers != ["values"]:
+            continue
+        walk = stack.get(name) if isinstance(stack, dict) else None
+        if isinstance(walk, dict) and "base" in walk:
+            yield _Finding(
+                view.anchor(("stack", name)),
+                f"Asse '{name}': la camminata-X possiede n, ma 'values' enumera "
+                f"i valori. Togli la camminata (stack.{name}): {dom.cosa} "
+                "elenca i suoi valori, e i tempi non li sceglie una frequenza.",
+                "n-ownership")
+            continue
+        if dom.kind == "categorical":
+            yield from _categorical_moved(view, name, cfg, axes)
+
+
+def _enumerated_values(view: StreamView, name: str, cfg: Dict[str, Any],
+                       dom: EI.EnumDomain, marker: str) -> Iterator[_Finding]:
+    """Il generatore, e l'appartenenza di ogni valore al dominio."""
+    slots: List[Tuple[Tuple, str, Any]] = []
+    if "baseline" in cfg:
+        slots.append((("baseline",), "baseline", cfg["baseline"]))
+    values = cfg[marker]
+    if marker != "values":
+        yield _Finding(
+            view.anchor_axis(name, marker),
+            f"Asse '{name}': {dom.cosa} enumera i valori, non li genera — "
+            f"{dom.perche_values}. Dichiarali con 'values: [...]'.",
+            "axis-enumerates")
+    elif isinstance(values, list):
+        slots += [(("values", i), f"values[{i}]", v) for i, v in enumerate(values)]
+    elif values is not DYNAMIC:
+        yield _Finding(
+            view.anchor(("axes", name, "values")),
+            f"Asse '{name}': 'values' vuole una lista (trovato {values!r}), "
+            "anche per un valore solo.",
+            "axis-enumerates",
+            fix=({"kind": "rename-value", "new": f"[{values}]"}
+                 if values in dom else None),
+            prefer_value=True)
+    for keys, slot, v in slots:
+        if v is DYNAMIC or v in dom:
+            continue
+        sug = _suggest(v, [str(x) for x in dom.values]) if (
+            isinstance(v, str) and v != "all") else None
+        extra = (f" Forse '{sug}'?" if sug
+                 else f" Ammessi: {dom.text()}.")
+        if v == "all":
+            extra = (" 'all' vale in 'base.grain.envelope': un asse nomina le "
+                     "finestre una per una." + extra)
+        yield _Finding(
+            view.anchor(("axes", name) + keys),
+            f"Asse '{name}': '{slot}' vale {v!r}, che non e' {dom.membro}."
+            + extra,
+            "axis-domain",
+            fix={"kind": "rename-value", "new": sug} if sug else None,
+            prefer_value=True)
+
+
+def _enumerated_interpolation(view: StreamView, name: str, cfg: Dict[str, Any],
+                              dom: EI.EnumDomain, axes: Dict[str, Any]
+                              ) -> Iterator[_Finding]:
+    """``interpolation: step``, da dovunque venga: il rilievo sta sulla chiave
+    che la dichiara, e il rimedio sempre sull'asse — quella di ``axes:`` vale
+    anche per gli assi numerici."""
+    if "interpolation" in cfg:
+        interp, path = cfg["interpolation"], ("axes", name, "interpolation")
+        fonte = f"qui: {interp}"
+    elif "interpolation" in axes:
+        interp, path = axes["interpolation"], ("axes", "interpolation")
+        fonte = f"ereditata da 'axes.interpolation': {interp}"
+    else:
+        interp, path = "linear", ("axes", name)
+        fonte = "nessuna dichiarata, vale il default linear"
+    # un nome fuori vocabolario ha gia' il suo ``bad-enum``
+    if interp == "step" or interp not in EI.INTERPOLATIONS:
+        return
+    own = len(path) == 3
+    yield _Finding(
+        view.anchor(path),
+        f"Asse '{name}': {dom.cosa} vuole 'interpolation: step' ({fonte}) — "
+        f"{dom.perche_step}. Scrivilo sull'asse (axes.{name}.interpolation).",
+        "axis-interpolation",
+        fix=({"kind": "rename-value", "new": "step"} if own else
+             {"kind": "add-step", "path": list(view.anchor(("axes", name)))}),
+        prefer_value=len(path) == 3 or path == ("axes", "interpolation"))
+
+
+def _categorical_moved(view: StreamView, name: str, cfg: Dict[str, Any],
+                       axes: Dict[str, Any]) -> Iterator[_Finding]:
+    """Un nome non si muove nel tempo: ``grain.envelope`` non accetta un
+    envelope a breakpoint. Nel runtime sono errori della **generazione**, che
+    il parse lascia passare."""
+    values = cfg["values"]
+    if "stack" in view.data and isinstance(values, list) and len(values) > 1:
+        yield _Finding(
+            view.anchor_axis(name, "values"),
+            f"Asse '{name}': in 'stack' un asse categoriale tiene un solo "
+            f"valore per stream (qui {len(values)}). Un nome per stream "
+            f"('values: [{values[0]}]'): nomi diversi vanno su stream diversi.",
+            "axis-one-per-stream")
+    sweep = view.data.get("sweep")
+    if not isinstance(sweep, dict) or sweep.get("mode") not in ("envelope", "both"):
+        return
+    n = sum(1 for k, v in axes.items()
+            if k not in AXES_RESERVED and isinstance(v, dict))
+    orderings = [o for o in sweep.get("orderings") or [] if isinstance(o, list)]
+    orders = sweep.get("orders", [] if orderings else list(range(1, n + 1)))
+    # ogni ordine >= 1 enumera le combinazioni di tutti gli assi: prima o poi
+    # muove anche questo
+    if (any(name in o for o in orderings)
+            or any(isinstance(o, int) and 1 <= o <= n
+                   for o in (orders if isinstance(orders, list) else []))):
+        mode_src = view.origin.get(("sweep", "mode"))
+        yield _Finding(
+            mode_src if mode_src is not None else view.anchor(("axes", name)),
+            f"Asse '{name}': un asse categoriale non si muove in un file "
+            f"envelope (sweep.mode: {sweep['mode']}) — fra due nomi l'engine non "
+            "ha un envelope a breakpoint. Usa 'sweep.mode: discrete' (un file "
+            "per valore), o lascialo fermo con gli 'orderings'.",
+            "axis-not-moved")
 
 
 def _check_band(bag: Bag, doc: Document, path: KeyPath, cfg: Dict[str, Any],
@@ -1328,28 +1520,6 @@ def _over_marker_kp(spath: KeyPath, oe, marker: str) -> KeyPath:
     if oe.whole_key is not None:
         return spath + oe.doc_key_paths[oe.whole_key] + (marker,)
     return _over_entry_kp(spath, oe)
-
-
-def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
-    """Stessa semantica del deep-merge runtime (``granstudies.spread._deep_merge``):
-    dict ricorsivo, tutto il resto (liste incluse) rimpiazza."""
-    result = dict(base)
-    for k, v in override.items():
-        if k in result and isinstance(result[k], dict) and isinstance(v, dict):
-            result[k] = _deep_merge(result[k], v)
-        else:
-            result[k] = v
-    return result
-
-
-def _merged_spread(global_spread: Any, local_spread: Any) -> Any:
-    """Spread effettivo di una entry ``streams.<name>.spread`` dopo il merge
-    col blocco globale (issue #34): il locale eredita il globale come default,
-    via deep-merge. Senza globale valido il locale passa invariato."""
-    local = local_spread if local_spread is not None else {}
-    if not isinstance(global_spread, dict) or not isinstance(local, dict):
-        return local_spread
-    return _deep_merge(global_spread, local)
 
 
 def _check_global_spread(bag: Bag, doc: Document, m: StudyModel) -> None:

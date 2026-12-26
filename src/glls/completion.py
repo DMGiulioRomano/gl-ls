@@ -16,6 +16,7 @@ from lsprotocol import types
 
 from . import engine_info as EI
 from . import schema, yamlpos
+from .merged import axis_slot
 from .model import StudyModel, build
 
 _KEY_RE = re.compile(r"^(\s*)(?:-\s+)?([^\s#][^:#]*?):(\s|$)")
@@ -144,9 +145,11 @@ def complete(
 ) -> List[types.CompletionItem]:
     path, mode, key, _prefix = infer_context(doc.text, line, character)
     if mode == "value" and key:
-        return _complete_value(doc, m, path, key, file_dir)
+        return (_enumerated_items(doc, m, path + (key,), line)
+                or _complete_value(doc, m, path, key, file_dir))
     if mode == "item":
-        return _complete_item(m, path)
+        return (_enumerated_items(doc, m, path, line)
+                or _complete_item(m, path))
     return _complete_key(doc, m, path, line)
 
 
@@ -366,6 +369,25 @@ def _engine_env_path(path: Tuple[str, ...], key: str) -> Optional[str]:
         return None
     dotted = ".".join([*(str(p) for p in parts[1:]), key])
     return dotted if dotted in EI.PARAMS else None
+
+
+def _enumerated_items(doc: yamlpos.Document, m: StudyModel, path: Tuple[str, ...],
+                      line: int) -> List[types.CompletionItem]:
+    """I valori di un asse a dominio enumerato, in ``baseline`` e ``values``.
+
+    Una lista aperta (``values: [``) e' YAML rotto e il modello e' vuoto: se
+    l'asse ha un alias, il suo ``path`` si legge togliendo la riga che si sta
+    scrivendo."""
+    if doc.data is None or doc.syntax_error is not None:
+        lines = doc.text.splitlines()
+        lines[line:line + 1] = [""]
+        m = build(yamlpos.parse("\n".join(lines)))
+    dom = EI.enumerated_domain(axis_slot(m, path))
+    if dom is None:
+        return []
+    return [_item(str(v), EI.WINDOWS.get(str(v), ""),
+                  types.CompletionItemKind.EnumMember, sort="1")
+            for v in dom.values]
 
 
 def _complete_item(m: StudyModel, path: Tuple[str, ...]) -> List[types.CompletionItem]:

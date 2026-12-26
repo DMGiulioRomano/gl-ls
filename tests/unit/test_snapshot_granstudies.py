@@ -407,3 +407,18 @@ def test_gli_indirizzi_dell_engine_nei_commenti_esistono():
         if not _esiste(indirizzo, src)
     }
     assert not morti, f"indirizzi che l'engine non ha piu': {sorted(morti)}"
+
+
+# ---------------------------------------------------------------------------
+# I domini enumerati (gl-ls #56)
+
+
+@needs_runtime
+def test_i_domini_categoriali_sono_quelli_del_runtime():
+    """Path per path, e nome per nome: ``categorical_domain`` di granstudies
+    chiede il catalogo a ``WindowRegistry``, che qui non si puo' importare."""
+    for path in sorted(set(gs_bounds.known_paths()) | EI.known_paths()):
+        loro = gs_bounds.categorical_domain(path)
+        nostro = EI.categorical_domain(path)
+        assert (nostro is None) == (loro is None), path
+        assert loro is None or set(nostro) == set(loro), path

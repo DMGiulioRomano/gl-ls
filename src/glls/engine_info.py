@@ -348,6 +348,59 @@ WINDOWS: Dict[str, str] = {
     "all": "Espande a tutte le finestre disponibili.",
 }
 
+# ---------------------------------------------------------------------------
+# Path il cui dominio si enumera: un asse li' elenca i suoi valori con
+# ``values`` e salta dall'uno all'altro (``interpolation: step``). Il dominio e'
+# del path, quindi vale anche sotto un alias (``path: grain.envelope``).
+
+
+@dataclass(frozen=True)
+class EnumDomain:
+    """Il dominio enumerato di un path.
+
+    ``cosa`` lo nomina nei messaggi, ``membro`` ne nomina un elemento,
+    ``perche_values`` e ``perche_step`` dicono cosa succederebbe altrimenti."""
+
+    kind: str
+    values: Tuple
+    cosa: str
+    membro: str
+    perche_values: str
+    perche_step: str
+
+    def __contains__(self, v: object) -> bool:
+        return isinstance(v, str) and v in self.values
+
+    def text(self) -> str:
+        return ", ".join(str(v) for v in self.values)
+
+
+#: ``categorical_domain`` di granstudies: ``WindowRegistry.all_names()``, cioe'
+#: il catalogo piu' l'alias ``triangle``. ``all`` no: in ``base.grain.envelope``
+#: e' una parola dell'engine («tutte»), non il nome di una finestra.
+_CATEGORICAL = {
+    "grain.envelope": EnumDomain(
+        kind="categorical",
+        values=tuple(sorted(w for w in WINDOWS if w != "all")),
+        cosa="un asse categoriale",
+        membro="un nome di finestra",
+        perche_values="'ramp' e la banda producono numeri, non nomi",
+        perche_step="fra due nomi non c'e' rampa da percorrere",
+    ),
+}
+
+
+def categorical_domain(path: object) -> Optional[Tuple]:
+    """I nomi ammessi per un path categoriale, o None se il path non lo e'."""
+    dom = _CATEGORICAL.get(path) if isinstance(path, str) else None
+    return dom.values if dom else None
+
+
+def enumerated_domain(path: object) -> Optional[EnumDomain]:
+    """Il dominio enumerato di un path engine, o None se e' un intervallo."""
+    return _CATEGORICAL.get(path) if isinstance(path, str) else None
+
+
 CHORDS = [
     "maj", "min", "dim", "aug", "sus2", "sus4",
     "dom7", "maj7", "min7", "dim7", "minmaj7",

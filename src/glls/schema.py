@@ -786,10 +786,13 @@ _AXIS_KEYS = [
                    "strutturale**: vuole un numero — al pari degli elementi di "
                    "`values`, che enumerano. Non e' un Env come `base`/`range` "
                    "di una banda: un nodo-expr `{expr, let}` qui non e' "
-                   "ammesso."),
+                   "ammesso. Su un path a dominio enumerato (`grain.envelope`) "
+                   "vuole invece un nome del catalogo."),
     _k("interpolation", "Override per-asse della curva Y: linear | cubic | step. "
                         "`step` = tiene-e-salta (collasso durata solo se TUTTI "
-                        "gli assi sono step).", values=EI.INTERPOLATIONS),
+                        "gli assi sono step). Obbligatorio su un asse a dominio "
+                        "enumerato (`grain.envelope`), anche se `axes:` ne "
+                        "dichiara un'altra per tutti.", values=EI.INTERPOLATIONS),
 ] + _ENV_KEYS
 
 _SWEEP_KEYS = [

@@ -200,6 +200,21 @@ Tre strati, tutti puri e testabili senza LSP:
   lo schema le conosce per poterle spiegare, e si fermano a parte. Ogni stato si
   prova da solo su una copia del documento: due assi che si toccano sono gia' un
   errore, quindi nessuno puo' preparare la sezione che serve a un altro.
+- **Un dominio enumerato e' del path, e si legge sul documento fuso** (gl-ls
+  #56, #50). Un asse su `grain.envelope` elenca nomi: gli slot strutturali e i
+  bounds, scritti per i numeri, li' erano falsi rossi. `engine_info` tiene il
+  dominio (`enumerated_domain`), con le ragioni che entrano nei messaggi; il
+  catalogo e' quello di `WindowRegistry` — verificato nome per nome da
+  `test_snapshot_granstudies.py`, non importato — e non ha `all`, che in
+  `base.grain.envelope` e' una parola dell'engine e non una finestra. Le regole
+  incrociano blocchi diversi (`axes`, `sweep`, `stack`) e un override puo'
+  risolverle o violarle, percio' `_check_enumerated_axes` non guarda il
+  documento base ma quello **fuso** per stream, come il runtime. Lo ricostruisce
+  `merged.py`, che di ogni chiave ricorda chi l'ha scritta: il rilievo cade su
+  una riga vera, e un difetto del documento si dice una volta sola. Le due
+  guardie sul movimento (`axis-not-moved`, `axis-one-per-stream`) nel runtime
+  sono errori della generazione, non del parse: qui sono errori anche loro,
+  perche' il comando fallisce comunque.
 - **Una posizione normalizzata si legge sulla durata del sample** (gl-ls #48).
   Sotto `loop_unit: normalized` `start`/`loop_*` sono frazioni della durata del
   *sample* — non della `duration` dello stream, che e' il riferimento
@@ -288,6 +303,12 @@ Tre strati, tutti puri e testabili senza LSP:
   di `ramp` e banda, e un errore che nasce solo dalla patch, come una
   `duration` negativa. Dei valori di una manopola si confrontano coi bounds solo
   i numeri nudi di una lista o di `values:`.
+
+- Le altre regole degli assi guardano il documento base: due generatori scritti
+  nello stesso override, o un `orders` che diventa ridondante solo dopo il merge,
+  passano muti. `merged.py` ha quello che serve per portarcele. Di un valore che
+  viene da `spread.over` si sa che c'e', non quanto vale: li' un asse enumerato
+  tace.
 
 ## Estendere
 

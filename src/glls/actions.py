@@ -374,6 +374,13 @@ def quickfixes(doc: Document, uri: str,
                                        "Aggiungi 'baseline'", diag)
             if action:
                 out.append(action)
+        elif kind == "add-step":
+            action = _insert_first_key(doc, uri, tuple(fix.get("path") or ()),
+                                       "interpolation: step",
+                                       "Aggiungi 'interpolation: step' all'asse",
+                                       diag)
+            if action:
+                out.append(action)
         elif kind == "add-loop-unit":
             path = tuple(fix.get("path") or ())
             # Due azioni, non una: quale sia l'unita' giusta lo sa solo chi ha

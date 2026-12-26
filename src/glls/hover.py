@@ -16,6 +16,7 @@ from . import engine_info as EI
 from . import for_each as FE
 from . import positions, schema
 from .convert import as_num as _num, fmt_num
+from .merged import axis_slot
 from .model import (AXES_RESERVED, STACK_RESERVED, StudyModel, bp_group_summary,
                     compact_summary, in_spread_let, is_bp_group,
                     is_compact_env, split_over_key, split_spread_over_key)
@@ -62,6 +63,15 @@ def _axis_summary(m: StudyModel, name: str) -> str:
         parts.append(f"X: camminata in `{walk.unit}` (la X possiede n)")
     else:
         parts.append("X: linear (tempi equispaziati, la Y possiede n)")
+    dom = EI.enumerated_domain(ax.path)
+    if dom is not None:
+        parts.append(f"Dominio: {dom.cosa}, "
+                     + " ".join(f"`{v}`" for v in dom.values)
+                     + f". Si enumera con `values` e vuole `interpolation: step` "
+                       f"({dom.perche_step}).")
+    if dom is not None and dom.kind == "categorical":
+        parts.append("Un nome non si muove nel tempo: sweep solo in "
+                     "`mode: discrete`, e in `stack` un nome per stream.")
     if ax.path:
         parts.append(_bounds_line(ax.path, m.loop_unit_for(),
                                   m.range_unit_for()).strip())
@@ -405,7 +415,9 @@ def _hover_value(doc: Document, m: StudyModel, path: KeyPath,
 
     # enum documentati
     if isinstance(value, str):
-        if value in EI.WINDOWS and parent_key in ("envelope", "from", "to"):
+        if value in EI.WINDOWS and (
+                parent_key in ("envelope", "from", "to")
+                or EI.categorical_domain(axis_slot(m, path)) is not None):
             return _md(f"**{value}** — {EI.WINDOWS[value]}", rng)
         if value in EI.X_UNITS and parent_key == "unit":
             return _md(f"**{value}** — {EI.X_UNITS[value]}", rng)

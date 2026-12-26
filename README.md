@@ -29,6 +29,12 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 - **slot strutturali**: `baseline` e gli elementi di `values` vogliono numeri —
   un nodo-expr, una stringa o una lista li' e' errore (a differenza di
   `base`/`range` di una banda, che sono Env e un `expr:` lo accettano);
+- **assi categoriali** (`grain.envelope`, anche sotto un alias): i valori sono
+  nomi di finestra del catalogo (`all` no: li' si nominano una per una, con
+  quick fix sul refuso), si elencano con `values` e vogliono
+  `interpolation: step`, scritta o ereditata. Un nome non si muove nel tempo:
+  e' errore l'asse mosso sotto `sweep.mode: envelope`/`both`, e piu' di un nome
+  per stream in `stack`. Tutto letto sul documento fuso di ogni stream;
 - unit della camminata (`hz | s | bpm`), chiavi non ammesse nel walk,
   migrazione dei wrapper deprecati `rand:`/`cps:` (con quick fix);
 - coerenza dei conteggi in `spread` (n dichiarato vs posseduti); con **`n` come
@@ -118,14 +124,16 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 **Completamento contestuale** — chiavi per contesto (root, asse, sweep, stack,
 walk, spread, superficie engine dentro `base:`), valori enum (finestre,
 interpolation, unit, mode...), nomi d'asse dentro `stack:` e `orderings`,
-path engine per `path:`, path puntati per `spread.over`, file audio per
+path engine per `path:`, nomi di finestra in `values`/`baseline` di un asse
+`grain.envelope`, path puntati per `spread.over`, file audio per
 `sample:`, snippet (nuovo asse, camminata, entry-spread, manopola a cicli).
 Funziona anche a documento sintatticamente rotto (inferenza dall'indentazione).
 
 **Hover** — documentazione di ogni chiave del DSL; bounds/default/unita' dei
 parametri engine; **zona percettiva della density** (ritmo / flutter / banda
 audio, dal continuum di Truax); conversioni hz/s/bpm sui valori della
-camminata; riepilogo dell'asse (generatore, n, strategy-X, unit risolta);
+camminata; riepilogo dell'asse (generatore, n, strategy-X, unit risolta, e il
+dominio quando si enumera);
 legenda dei posizionali di una manopola in forma compatta a cicli.
 
 **Ricalcoli (code action)** — il cuore:
@@ -144,7 +152,7 @@ legenda dei posizionali di una manopola in forma compatta a cicli.
   lei sola;
 - **converti `time_mode` absolute ↔ normalized** ricalcolando i tempi;
 - quick fix: rinomina chiave/valore, rimuovi generatore in piu', aggiungi
-  `n`/`baseline`/`base.duration`/`pointer.loop_unit`, **sposta la `duration:`
+  `n`/`baseline`/`base.duration`/`pointer.loop_unit`/`interpolation: step`, **sposta la `duration:`
   top-level** dove ora vive (`base.duration` o `versions.duration`),
   appiattisci `rand:`/`cps:`, `sweep.combine`.
 
@@ -189,6 +197,7 @@ src/glls/
 ├── yamlpos.py      # parse YAML posizionale tollerante (span, duplicati)
 ├── model.py        # modello semantico (assi, camminate, spread, unit)
 ├── schema.py       # schema dichiarativo del DSL (contesti, doc, enum)
+├── merged.py       # il documento fuso per stream, con la provenienza
 ├── for_each.py     # forma degli assi esterni, path sul documento, etichette
 ├── engine_info.py  # superficie engine PGE (bounds, finestre, unita')
 ├── exprlang.py     # valutatore del nodo-expr (allineato a granstudies)
