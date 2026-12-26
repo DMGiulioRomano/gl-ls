@@ -14,6 +14,9 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 **Diagnostica in tempo reale** — le stesse regole del runtime, mentre scrivi:
 
 - errori di sintassi YAML con posizione; chiavi duplicate;
+- una **sezione che non e' un blocco di chiavi** (`base: 0`, `let: []`), alla
+  radice o dentro uno stream, e `base.grain`: il runtime ferma lo studio. Una
+  sezione lasciata vuota (`base:`) resta valida;
 - chiavi sconosciute con suggerimento ("Forse intendevi `values`?") e quick fix;
 - generatori Y mutuamente esclusivi (`values` | `ramp` | banda);
 - **n-ownership** nelle due direzioni (banda senza `n` senza camminata-X;

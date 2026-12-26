@@ -141,6 +141,7 @@ def collect(doc: Document, m: StudyModel) -> List[types.Diagnostic]:
                 "quindi le righe sopra sono ignorate silenziosamente.",
                 types.DiagnosticSeverity.Error, code="duplicate-key", span=span)
 
+    _check_sections(bag, doc, m)
     _check_root(bag, doc, m)
     _check_axes(bag, doc, m)
     _check_enumerated_axes(bag, doc, m)
@@ -163,6 +164,78 @@ def collect(doc: Document, m: StudyModel) -> List[types.Diagnostic]:
 
 
 # ---------------------------------------------------------------------------
+
+
+# Le sezioni dello studio che sono blocchi di chiavi, con la forma che il
+# messaggio suggerisce (``study_spec._SECTIONS``). ``for_each:`` ha il suo
+# controllo.
+_SECTIONS = {
+    "base": "base: {sample: voce.wav, volume: -6}",
+    "axes": "axes: {density: {baseline: 20, values: [5, 50]}}",
+    "sweep": "sweep: {orders: [1, 2]}",
+    "stack": "stack: {density: {base: 2}}",
+    "versions": "versions: {d: {values: [1, 2, 3]}, duration: 50}",
+    "percorso": "percorso: {onset: {values: [0, 10]}, d: 4}",
+    "let": "let: {g0: 4, d0: 25}",
+    "streams": "streams: {fermo: {base: {volume: -3}}}",
+    "spread": "spread: {over: {base.pan: {values: [-30, 30]}}}",
+    "gain_compensation": "gain_compensation: {alpha: 0.7}",
+}
+
+
+def _not_a_block(value: Any) -> bool:
+    """``null`` e' la sezione lasciata vuota, e resta valida."""
+    return value is not None and not isinstance(value, dict)
+
+
+def _check_sections(bag: Bag, doc: Document, m: StudyModel) -> None:
+    """Una sezione che non e' un dict (``study_spec.reject_non_dict_sections``).
+
+    Il runtime ferma lo studio; prima ``base: 0`` svuotava la sezione in
+    silenzio. La guardia e' una, qui: i controlli delle singole sezioni, su un
+    non-dict, tacciono. Come di la' si guardano la radice, le entry di
+    ``streams:`` e le sezioni scritte dentro, e sotto ``base:`` il solo
+    ``grain``: un ``pointer`` stringa o lista il motore lo accetta."""
+    reported = set()
+
+    def block(value: Any, path: KeyPath, esempio: str, code: str) -> None:
+        if not _not_a_block(value) or path in reported:
+            return
+        reported.add(path)
+        found = repr(value)
+        if len(found) > 80:     # 'streams:' scritto come lista e' tutto il brano
+            found = found[:79] + "…"
+        bag.add(_fe_anchor(doc, path),
+                f"'{path[-1]}' dev'essere un blocco di chiavi (un dict), "
+                f"trovato {found}. Es. '{esempio}'. Se non serve, togli la "
+                "riga.", code=code)
+
+    def grain(value: Any, path: KeyPath) -> None:
+        block(value, path, "grain: {envelope: hanning}", "grain-type")
+
+    def walk(node: Dict[Any, Any], prefix: KeyPath) -> None:
+        for name, esempio in _SECTIONS.items():
+            block(node.get(name), prefix + (name,), esempio,
+                  f"{name.replace('_', '-')}-type")
+        base = node.get("base")
+        if isinstance(base, dict):
+            grain(base.get("grain"), prefix + ("base", "grain"))
+        streams = node.get("streams")
+        if isinstance(streams, dict):
+            for sid, entry in streams.items():
+                here = prefix + ("streams", sid)
+                block(entry, here, f"{sid}: {{base: {{volume: -3}}}}",
+                      "stream-type")
+                if isinstance(entry, dict):
+                    walk(entry, here)
+
+    walk(doc.data, ())
+    # ``base.grain: 0`` in uno stream diventa una sezione solo dopo il merge
+    for view in stream_views(doc, m) if m.streams else ():
+        base = view.data.get("base")
+        value = base.get("grain") if isinstance(base, dict) else None
+        if value is not DYNAMIC:
+            grain(value, view.origin.get(("base", "grain"), ("base", "grain")))
 
 
 def _check_root(bag: Bag, doc: Document, m: StudyModel) -> None:
@@ -220,6 +293,8 @@ def _check_stack_duration(bag: Bag, doc: Document, m: StudyModel) -> None:
     proprio."""
     if m.declares_duration():
         return
+    if _not_a_block(doc.get(("base",))):
+        return      # la riga di 'base:' e' gia' in errore (_check_sections)
     remedy = ("Dichiara 'base: {duration: <secondi>}' (default per tutti gli "
               "stream) oppure 'duration:' nella entry dello stream.")
     if not m.has_stack:
@@ -541,9 +616,6 @@ def _loop_units(m: StudyModel) -> List[Any]:
 def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
     axes = doc.get(("axes",))
     if not isinstance(axes, dict):
-        if axes is not None:
-            bag.add(("axes",), "'axes' deve essere un mapping di assi.",
-                    code="axes-type")
         return
     interp = axes.get("interpolation")
     if interp is not None and interp not in EI.INTERPOLATIONS:
@@ -1164,10 +1236,7 @@ def _check_ramp(bag: Bag, path: KeyPath, r: Any, label: str,
 
 def _check_sweep(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath) -> None:
     sweep = doc.get(spath)
-    if sweep is None:
-        return
     if not isinstance(sweep, dict):
-        bag.add(spath, "'sweep' deve essere un mapping.", code="sweep-type")
         return
     if "combine" in sweep:
         bag.add(spath + ("combine",),
@@ -1313,11 +1382,7 @@ def _check_orderings_discrete(bag: Bag, doc: Document, spath: KeyPath,
 def _check_stack(bag: Bag, doc: Document, m: StudyModel, prefix: KeyPath) -> None:
     spath = prefix + ("stack",)
     stack = doc.get(spath)
-    if stack is None:
-        return
     if not isinstance(stack, dict):
-        bag.add(spath, "'stack' deve essere un mapping (anche vuoto: {}).",
-                code="stack-type")
         return
     unit = stack.get("unit")
     if unit is not None and unit not in EI.X_UNITS:
@@ -1429,12 +1494,7 @@ def _check_versions(bag: Bag, doc: Document, m: StudyModel) -> None:
     intero ``>= 1`` (raggruppamento diagonale), non bool ne' float."""
     vpath: KeyPath = ("versions",)
     versions = doc.get(vpath)
-    if versions is None:
-        return
     if not isinstance(versions, dict):
-        bag.add(vpath, "'versions' deve essere un mapping (variabili-generatore "
-                "Y + chiavi riservate onset/duration/chunk).",
-                code="versions-type")
         return
     if "chunk" in versions:
         cv = versions.get("chunk")
@@ -1510,13 +1570,7 @@ def _check_gain_compensation(bag: Bag, doc: Document, m: StudyModel) -> None:
     ``alfa:``) le intercetta ``_check_unknown_keys`` sul contesto chiuso."""
     gpath: KeyPath = ("gain_compensation",)
     gc = doc.get(gpath)
-    if gc is None:
-        return
     if not isinstance(gc, dict):
-        bag.add(gpath,
-                "'gain_compensation' e' un dict {alpha?, max_shift?} "
-                "(alpha in [0, 1], max_shift > 0 dB), non un valore nudo.",
-                code="gain-compensation-type")
         return
     if "alpha" in gc:
         a = _num(gc.get("alpha"))
@@ -1546,20 +1600,12 @@ def _check_gain_compensation(bag: Bag, doc: Document, m: StudyModel) -> None:
 
 def _check_streams(bag: Bag, doc: Document, m: StudyModel) -> None:
     streams = doc.get(("streams",))
-    if streams is None:
-        return
     if not isinstance(streams, dict):
-        bag.add(("streams",), "'streams' deve essere un mapping di entry.",
-                code="streams-type")
         return
     for name, cfg in streams.items():
-        if cfg is None:
+        if not isinstance(cfg, dict):
             continue
         spath: KeyPath = ("streams", name)
-        if not isinstance(cfg, dict):
-            bag.add(spath, f"Stream '{name}': override non valido, serve un dict "
-                    "(anche vuoto: {}).", code="stream-type")
-            continue
         _check_stack(bag, doc, m, spath)
         _check_sweep(bag, doc, m, spath + ("sweep",))
         if isinstance(cfg.get("base"), dict):
@@ -1602,7 +1648,6 @@ def _check_global_spread(bag: Bag, doc: Document, m: StudyModel) -> None:
 def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
                   spread: Any, entry: str, require_n: bool = True) -> None:
     if not isinstance(spread, dict):
-        bag.add(spath, "'spread' e' un dict {n?, over, sweep?}.", code="spread-type")
         return
     n_decl = _check_spread_n(bag, spath, spread.get("n"),
                              _outer_knob_names(doc, spath))
