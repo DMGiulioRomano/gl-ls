@@ -336,3 +336,32 @@ def test_un_gruppo_al_posto_del_pattern_si_dice_una_volta(dove):
     gruppo = [[[0, 1], [50, 2], [100, 1]], "cubic"]
     ds = errori(MANOPOLE[dove]([gruppo, 1, 4]))
     assert [d.code for d in ds] == ["bp-group-nested"]
+
+
+# ---------------------------------------------------------------------------
+# Trovati in review
+
+
+@pytest.mark.parametrize("corpo, codice, colonna", [
+    ("[[[0, 0], [120, 1]], 1, 2]", "compact-x", "120"),
+    ("[[[0, 0], [100, 1]], 1, 0]", "compact-n-reps", "0]"),
+])
+def test_la_forma_si_dice_anche_se_la_manopola_non_e_ancora_usata(
+        corpo, codice, colonna):
+    """``let-unreferenced`` sta sulla manopola intera, ma parla del nome: non
+    deve coprire i difetti del valore, che si scrive prima dell'espressione."""
+    testo = studio({}, f"let:\n  k: {corpo}\n")
+    trovati = errori(testo)
+    assert {d.code for d in trovati} == {"let-unreferenced", codice}
+    riga = testo.splitlines()[-1]
+    d = next(d for d in trovati if d.code == codice)
+    assert riga[d.range.start.character:].startswith(colonna)
+
+
+@pytest.mark.parametrize("corpo", [
+    '[[10, -1], "a"]', "[[true, 3], cubic]", "[[{t: 0, v: 1}, [1, 2]], cubic]",
+])
+def test_un_gruppo_senza_punti_in_testa_non_ferma_la_diagnostica(corpo):
+    testo = (f"study_id: t\nbase: {{density: {corpo}}}\n"
+             "axes: {pan: {baseline: 0, values: [10, 30]}}\n")
+    assert "bp-group-point" in {d.code for d in errori(testo)}

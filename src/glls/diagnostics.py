@@ -95,6 +95,11 @@ def _written_fix(doc: Document, data: Optional[dict]) -> Optional[dict]:
     return {**data, "fix": {**fix, **paths}} if paths else data
 
 
+#: Errori che stanno su un valore e non ne giudicano la forma: dicono un'altra
+#: cosa, e non esonerano ``_report_form`` dal guardarla.
+_NOT_ABOUT_FORM = frozenset({"out-of-bounds", "let-unreferenced", "let-shadow"})
+
+
 class Bag:
     def __init__(self, doc: Document):
         self.doc = doc
@@ -103,8 +108,8 @@ class Bag:
 
     def has_error_at(self, path: KeyPath, root: KeyPath) -> bool:
         """Dentro il valore ``root`` c'e' gia' un errore su ``path``, su cio' che
-        lo contiene o su cio' che contiene. I bounds non contano: dicono
-        un'altra cosa."""
+        lo contiene o su cio' che contiene. Quelli di ``_NOT_ABOUT_FORM`` non
+        contano."""
         n = len(root)
         return any(q[:n] == root and (q[:len(path)] == path or path[:len(q)] == q)
                    for q in self._error_paths)
@@ -120,7 +125,8 @@ class Bag:
         span: Optional[Span] = None,
     ) -> None:
         rng = _rng(span) if span else _range_for(self.doc, path, prefer_value)
-        if severity == types.DiagnosticSeverity.Error and code != "out-of-bounds":
+        if (severity == types.DiagnosticSeverity.Error
+                and code not in _NOT_ABOUT_FORM):
             self._error_paths.append(tuple(path))
         self.items.append(
             types.Diagnostic(
@@ -1168,7 +1174,8 @@ def _check_bp_group(bag: Bag, path: KeyPath, group: Any, label: str,
             if y is not None:
                 _check_bounds_value(bag, ppath, engine_path, y,
                                     f"{engine_path} t={p[0]!r}", units)
-    first = _num(points[0][0]) if points and points[0] else None
+    testa = points[0] if points else None
+    first = _num(testa[0]) if isinstance(testa, (list, tuple)) and testa else None
     if prev_time is not None and first is not None and first <= prev_time:
         bag.add(path + (0, 0),
                 f"{label}: BP group, il primo punto (t={first:g}) non e' oltre "
