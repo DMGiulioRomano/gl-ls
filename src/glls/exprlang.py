@@ -27,17 +27,39 @@ nuda.
 from __future__ import annotations
 
 import ast
+import copy
+import functools
 import math
 import operator
-from typing import Any, Dict, Iterable, List, Mapping, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Tuple
 
 _MAX_POW_EXP = 128
 _MAX_POW_BASE = 1e9
 
 
+class ErroreDiValore(ValueError):
+    """Un errore che dipende da **quanto valgono** i nomi, non da come e'
+    scritta l'espressione: un indice fuori dal corredo, una divisione per zero.
+
+    ``nomi`` sono quelli da cui dipende. Chi valuta con un segnaposto al posto
+    di un valore che non conosce ci guarda dentro per sapere se credergli.
+    ``di_tipo``: conta solo se un nome e' uno scalare o un envelope, e quello un
+    segnaposto lo dice giusto."""
+
+    def __init__(self, message: str, nomi: Iterable[str] = (),
+                 di_tipo: bool = False):
+        super().__init__(message)
+        self.nomi: FrozenSet[str] = frozenset(nomi)
+        self.di_tipo = di_tipo
+
+
+class PotenzaFuoriScala(ValueError):
+    """La guardia di ``_safe_pow``: e' nostra, il runtime calcola."""
+
+
 def _safe_pow(base: Any, exp: Any) -> Any:
     if abs(exp) > _MAX_POW_EXP or abs(base) > _MAX_POW_BASE:
-        raise ValueError(
+        raise PotenzaFuoriScala(
             f"expr: potenza fuori scala ({base!r} ** {exp!r}) — esponente "
             f"massimo {_MAX_POW_EXP}, base massima {_MAX_POW_BASE:g}."
         )
@@ -155,6 +177,50 @@ def is_expr_node(spec: Any) -> bool:
     return isinstance(spec, dict) and "expr" in spec
 
 
+@functools.lru_cache(maxsize=1024)
+def _parse(text: str) -> ast.Expression:
+    """L'albero di ``text``, che nessuno modifica: la stessa espressione si
+    valuta una volta per voce."""
+    return ast.parse(text, mode="eval")
+
+
+def expr_texts(data: Any) -> Iterable[str]:
+    """Tutti i testi di espressione di una struttura: forma annidata
+    (``{expr: "..."}``) e forma puntata (chiave che finisce in ``.expr``)."""
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if isinstance(v, str) and isinstance(k, str) and (
+                    k == "expr" or k.endswith(".expr")):
+                yield v
+            else:
+                yield from expr_texts(v)
+    elif isinstance(data, list):
+        for x in data:
+            yield from expr_texts(x)
+
+
+def inject(node: Any, values: Mapping[Any, Any]) -> Any:
+    """``node`` coi ``values`` messi nei ``let`` dei nodi-expr che li nominano
+    (port di ``granstudies.inject.inject``, su una copia).
+
+    Il valore iniettato **vince** sul default scritto nel ``let``: e' cosi' che
+    una manopola di documento muove un nodo che ne ha uno suo."""
+    def walk(x: Any) -> None:
+        if is_expr_node(x):
+            names = names_in(x.get("expr"))
+            mossi = {k: v for k, v in values.items() if k in names}
+            if mossi:
+                x["let"] = {**(x["let"] if isinstance(x.get("let"), dict)
+                               else {}), **mossi}
+        for v in (x.values() if isinstance(x, dict)
+                  else x if isinstance(x, list) else ()):
+            walk(v)
+
+    out = copy.deepcopy(node)
+    walk(out)
+    return out
+
+
 def names_in(text: Any) -> set:
     """I nomi (identificatori) referenziati da ``text``, esclusi funzioni e
     costanti primitive: i candidati a manopole di ``let`` che l'espressione usa.
@@ -164,7 +230,7 @@ def names_in(text: Any) -> set:
     if not isinstance(text, str):
         return set()
     try:
-        tree = ast.parse(text, mode="eval")
+        tree = _parse(text)
     except SyntaxError:
         return set()
     # Si esclude il **bersaglio della chiamata**, non i nomi di funzione per
@@ -235,19 +301,29 @@ def eval_expr(text: str, scope: Mapping[str, Any]) -> Any:
     """
     if not isinstance(scope, _LetScope):
         scope = _LetScope(scope)
-    return _rebuild(_eval_text(text, scope))
+    out = _eval_text(text, scope)
+    try:
+        return _rebuild(out)
+    except ValueError as exc:
+        raise ErroreDiValore(str(exc), names_in(text)) from None
 
 
 def _eval_text(text: str, scope: "_LetScope") -> Any:
     """Il valore grezzo di ``text`` (senza rebuild: usato anche dai nodi annidati)."""
     try:
-        tree = ast.parse(text, mode="eval")
+        tree = _parse(text)
     except SyntaxError as exc:
         raise ValueError(f"expr: sintassi non valida in {text!r}: {exc.msg}.") from exc
     try:
         return _eval(tree.body, scope)
     except ZeroDivisionError:
-        raise ValueError(f"expr: divisione o modulo per zero in {text!r}.") from None
+        raise ErroreDiValore(f"expr: divisione o modulo per zero in {text!r}.",
+                             names_in(text)) from None
+    except (OverflowError, TypeError) as exc:
+        # un risultato oltre il float, o un complesso in una funzione che li
+        # rifiuta: il runtime esce con un traceback
+        raise ErroreDiValore(f"expr: {text!r} non si calcola ({exc}).",
+                             names_in(text)) from None
 
 
 def _let_error(name: str, exc: ValueError) -> ValueError:
@@ -257,7 +333,10 @@ def _let_error(name: str, exc: ValueError) -> ValueError:
         if msg.startswith(prefix):
             msg = msg[len(prefix):]
             break
-    return ValueError(f"expr: let.{name}: {msg}")
+    msg = f"expr: let.{name}: {msg}"
+    if isinstance(exc, ErroreDiValore):
+        return ErroreDiValore(msg, exc.nomi, exc.di_tipo)
+    return type(exc)(msg)
 
 
 class _LetScope:
@@ -371,6 +450,17 @@ def _checked(name: str, v: Any) -> Any:
     )
 
 
+def is_static_value(v: Any) -> bool:
+    """``v`` entra in scope cosi' com'e': uno scalare o un Env statico."""
+    if is_corredo(v):
+        return False
+    try:
+        _checked("", v)
+    except ValueError:
+        return False
+    return True
+
+
 def _checked_corredo(name: str, v: Dict[str, Any]) -> Dict[str, Any]:
     """Un corredo in scope, se e' gia' risolto e ben formato.
 
@@ -446,9 +536,9 @@ def _eval(node: ast.AST, scope: Mapping[str, Any]) -> Any:
         right = _eval(node.right, scope)
         left_env, right_env = not _is_scalar(left), not _is_scalar(right)
         if left_env and right_env:
-            raise ValueError(
-                "expr: operazione tra due Env non supportata (solo Env con scalare)."
-            )
+            raise ErroreDiValore(
+                "expr: operazione tra due Env non supportata (solo Env con scalare).",
+                _names(node), di_tipo=True)
         if left_env:
             return _map_y(left, lambda y: op(y, right))
         if right_env:
@@ -485,7 +575,18 @@ def _subscript(node: ast.Subscript, scope: Mapping[str, Any]) -> Any:
             f"expr: '{name}' non e' un corredo, non si puo' indicizzare — "
             "l'indicizzazione legge le liste dichiarate con 'list:' in un 'let:'."
         )
-    return _element(name, corredo, _eval(node.slice, scope))
+    try:
+        return _element(name, corredo, _eval(node.slice, scope))
+    except _FuoriIndice as exc:
+        raise ErroreDiValore(str(exc), {name} | _names(node.slice)) from None
+
+
+class _FuoriIndice(ValueError):
+    """L'indice non cade su un elemento."""
+
+
+def _names(node: ast.AST) -> set:
+    return {x.id for x in ast.walk(node) if isinstance(x, ast.Name)}
 
 
 def _element(name: str, corredo: Dict[str, Any], idx: Any) -> Any:
@@ -496,7 +597,7 @@ def _element(name: str, corredo: Dict[str, Any], idx: Any) -> Any:
         )
     if isinstance(idx, float):
         if not idx.is_integer():
-            raise ValueError(
+            raise _FuoriIndice(
                 f"expr: l'indice di '{name}' non e' intero ({idx}) — fra due "
                 "elementi non c'e' niente. Quantizza con '//' o 'floor()'."
             )
@@ -512,7 +613,7 @@ def _element(name: str, corredo: Dict[str, Any], idx: Any) -> Any:
     # di lettura del corredo.
     pos = idx + size if idx < 0 else idx
     if not 0 <= pos < size:
-        raise ValueError(
+        raise _FuoriIndice(
             f"expr: indice {idx} fuori dal corredo '{name}', che ha {size} "
             f"elementi (indici 0..{size - 1} dall'inizio, -1..-{size} dalla "
             f"fine) — e' un accordo, un insieme fisso. Per un pattern che si "
@@ -581,22 +682,26 @@ def _call(node: ast.Call, scope: Mapping[str, Any]) -> Any:
             f"expr: '{name}' vuole {span} argomenti (ricevuti {count})."
         )
     if name == "mix":
-        return _mix(*args)
+        try:
+            return _mix(*args)
+        except ValueError as exc:
+            raise ErroreDiValore(str(exc), _names(node)) from None
 
     def apply(*xs):
         try:
             return fn(*xs)
         except (ValueError, OverflowError):
             frag = ", ".join(repr(x) for x in xs)
-            raise ValueError(f"expr: {name}({frag}) fuori dominio.") from None
+            raise ErroreDiValore(f"expr: {name}({frag}) fuori dominio.",
+                                 _names(node)) from None
 
     env_pos = [k for k, a in enumerate(args) if not _is_scalar(a)]
     if not env_pos:
         return apply(*args)
     if len(env_pos) > 1:
-        raise ValueError(
-            "expr: operazione tra due Env non supportata (solo Env con scalare)."
-        )
+        raise ErroreDiValore(
+            "expr: operazione tra due Env non supportata (solo Env con scalare).",
+            _names(node), di_tipo=True)
     (k,) = env_pos
 
     def on_y(y):

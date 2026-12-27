@@ -52,7 +52,13 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   runtime genera su `base.volume` (`over.base.volume` dichiarato, volume gia'
   envelope) sono errore;
 - **nodi-expr valutati davvero** (stessa grammatica del runtime): nomi ignoti,
-  Env⊙Env, divisione per zero, `i`/`n` riservati in spread;
+  Env⊙Env, divisione per zero, `i`/`n` riservati in spread. Le manopole entrano
+  coi loro valori, corredi pescati compresi;
+- **ogni voce di uno spread**: le expr di `spread.let` e di `over` si valutano
+  per `i` da 0 a `n - 1` (fino a 256 voci), e l'errore nomina la prima che rompe:
+  `ratio[i]` con piu' voci che elementi e' «voce 3 di 4: indice 2 fuori dal
+  corredo». Se `n` o l'indice li muove `versions:`, `percorso:` o `for_each:`,
+  si tace;
 - **manopole `let:`** a tre livelli (documento / gruppo `streams.*` / voce
   `spread.let`): ombreggiamento fra i livelli vietato, manopola non
   referenziata da nessuna espressione, `values`/`ramp` in `spread.let`, nomi in
@@ -219,6 +225,8 @@ src/glls/
 ├── engine_info.py  # superficie engine PGE (bounds, finestre, unita')
 ├── envelope_form.py # forma degli envelope, come la giudica il motore
 ├── exprlang.py     # valutatore del nodo-expr (allineato a granstudies)
+├── generatori.py   # rampa, banda, corredo: gli stessi numeri del runtime
+├── manopole.py     # le manopole di `let:` coi loro valori, e chi le muove
 ├── convert.py      # conversioni hz/s/bpm e riscala tempi (pure, testate)
 ├── diagnostics.py  # le regole del runtime come diagnostiche LSP
 ├── completion.py   # inferenza contesto da indentazione + schema
