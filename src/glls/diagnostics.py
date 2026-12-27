@@ -19,7 +19,8 @@ from lsprotocol import types
 
 from . import engine_info as EI
 from .convert import as_num as _num
-from . import codes, engine_expr as EX, exprlang, for_each as FE, schema
+from . import (codes, engine_expr as EX, envelope_form as FORM, exprlang,
+               for_each as FE, schema)
 from .exprlang import sorted_keys
 from .merged import (
     DYNAMIC,
@@ -94,10 +95,24 @@ def _written_fix(doc: Document, data: Optional[dict]) -> Optional[dict]:
     return {**data, "fix": {**fix, **paths}} if paths else data
 
 
+#: Errori che stanno su un valore e non ne giudicano la forma: dicono un'altra
+#: cosa, e non esonerano ``_report_form`` dal guardarla.
+_NOT_ABOUT_FORM = frozenset({"out-of-bounds", "let-unreferenced", "let-shadow"})
+
+
 class Bag:
     def __init__(self, doc: Document):
         self.doc = doc
         self.items: List[types.Diagnostic] = []
+        self._error_paths: List[KeyPath] = []
+
+    def has_error_at(self, path: KeyPath, root: KeyPath) -> bool:
+        """Dentro il valore ``root`` c'e' gia' un errore su ``path``, su cio' che
+        lo contiene o su cio' che contiene. Quelli di ``_NOT_ABOUT_FORM`` non
+        contano."""
+        n = len(root)
+        return any(q[:n] == root and (q[:len(path)] == path or path[:len(q)] == q)
+                   for q in self._error_paths)
 
     def add(
         self,
@@ -110,6 +125,9 @@ class Bag:
         span: Optional[Span] = None,
     ) -> None:
         rng = _rng(span) if span else _range_for(self.doc, path, prefer_value)
+        if (severity == types.DiagnosticSeverity.Error
+                and code not in _NOT_ABOUT_FORM):
+            self._error_paths.append(tuple(path))
         self.items.append(
             types.Diagnostic(
                 range=rng,
@@ -1019,16 +1037,16 @@ def _check_band(bag: Bag, doc: Document, path: KeyPath, cfg: Dict[str, Any],
                 bag.add(locate("drift", "step"),
                         f"{label}: drift.step negativo — 0 congela, > 0 cammina.",
                         code="drift-step", prefer_value=True)
-            _check_compact_knob(bag, locate("drift", "step"), drift.get("step"),
-                                f"{label} drift.step")
             _check_bp_groups(bag, locate("drift", "step"), drift.get("step"),
                              f"{label} drift.step")
+            _check_compact_knob(bag, locate("drift", "step"), drift.get("step"),
+                                f"{label} drift.step")
     for border in ("base", "range"):
         _check_env_times(bag, locate(border), cfg.get(border), label)
-        _check_compact_knob(bag, locate(border), cfg.get(border),
-                            f"{label} {border}")
         _check_bp_groups(bag, locate(border), cfg.get(border),
                          f"{label} {border}")
+        _check_compact_knob(bag, locate(border), cfg.get(border),
+                            f"{label} {border}")
 
 
 def _check_env_times(bag: Bag, path: KeyPath, form: Any, label: str) -> None:
@@ -1098,11 +1116,11 @@ def _check_bp_group(bag: Bag, path: KeyPath, group: Any, label: str,
                     prev_time: Optional[float] = None) -> None:
     """I vincoli del BP group, piu' i bounds sui suoi punti.
 
-    ``interp`` dell'insieme chiuso (fuori -> ``InvalidFieldValueError`` lato
-    engine), almeno 2 punti (una zona con un punto solo non ha segmenti
-    interni: ``ValueError``), punti ``[t, v]``/``[t, v, type]`` con ``type``
+    ``interp`` dell'insieme chiuso, almeno 2 punti (una zona con un punto solo
+    non ha segmenti interni), punti ``[t, v]``/``[t, v, type]`` con ``type``
     per-punto valido — l'override del group interp per quel segmento. Niente
-    forme compatte dentro il gruppo: l'annidamento non esiste.
+    forme compatte dentro il gruppo: l'annidamento non esiste. Da PGE #211 lato
+    engine sono tutti ``InvalidFieldValueError``, con la chiave YAML nel campo.
 
     ``prev_time`` e' l'ultimo tempo della macrozona precedente: se il primo
     punto del gruppo non lo supera, l'engine trasla di ``DISCONTINUITY_OFFSET``
@@ -1156,7 +1174,8 @@ def _check_bp_group(bag: Bag, path: KeyPath, group: Any, label: str,
             if y is not None:
                 _check_bounds_value(bag, ppath, engine_path, y,
                                     f"{engine_path} t={p[0]!r}", units)
-    first = _num(points[0][0]) if points and points[0] else None
+    testa = points[0] if points else None
+    first = _num(testa[0]) if isinstance(testa, (list, tuple)) and testa else None
     if prev_time is not None and first is not None and first <= prev_time:
         bag.add(path + (0, 0),
                 f"{label}: BP group, il primo punto (t={first:g}) non e' oltre "
@@ -2201,6 +2220,146 @@ def _check_engine_block(bag: Bag, doc: Document, m: StudyModel,
         if v is None:
             continue
         _check_param_bounds(bag, bpath + parts, dotted, v, m, units)
+    # per ultimo: tace dove una regola sopra ha gia' parlato
+    for parts, value in _engine_envelopes(base, merged):
+        _check_envelope_form(bag, doc, bpath, parts, value, merged)
+
+
+# ---------------------------------------------------------------------------
+# La forma degli envelope di un blocco engine (PGE #211 e #288, gl-ls #53)
+
+
+#: Le chiavi con un envelope che ``EI.PARAMS`` non elenca, e quelle che elenca e
+#: che un envelope non sono: nomi di finestra, un flag, e tre valori che il
+#: motore vuole scalari. ``grain.read_direction`` ha un giro suo.
+_ENVELOPE_KEYS = tuple(
+    p for p in EI.PARAMS
+    if p not in {"onset", "duration", "pointer.start", "grain.envelope",
+                 "grain.reverse", "grain.read_direction"}
+) + ("pitch.value", "pitch.range", "grain.envelope.curve")
+
+#: Una chiave che il motore non legge se c'e' l'altra.
+_SHADOWED_BY = {"density": ("fill_factor",),
+                "pointer.loop_dur": ("pointer", "loop_end")}
+
+#: Le chiavi di un blocco ``voices.<asse>`` che non sono kwarg della strategy.
+_VOICE_BLOCK_KEYS = {
+    "pitch": {"strategy", "unit"}, "pointer": {"strategy", "normalized"},
+    "onset_offset": {"strategy"}, "pan": {"strategy"},
+}
+_CHORD_PROGRESSION_KEYS = {"progression", "interp", "voice_leading"}
+
+
+def _engine_envelopes(local: Dict[str, Any], merged: Dict[str, Any]
+                      ) -> Iterator[Tuple[Tuple[str, ...], Any]]:
+    """``(chiavi, valore)`` di ogni lista o dict che in questo blocco il motore
+    costruisce come envelope. Cosa legge lo dice il blocco ``merged``, cosa e'
+    scritto qui il ``local``."""
+    def dentro(node: Any, parts: Tuple[str, ...]) -> Any:
+        for k in parts:
+            node = node.get(k) if isinstance(node, dict) else None
+        return node
+
+    trovati: List[Tuple[Tuple[str, ...], Any]] = []
+    for dotted in _ENVELOPE_KEYS:
+        altra = _SHADOWED_BY.get(dotted)
+        if altra and _declared(merged, *altra):
+            continue
+        parts = tuple(dotted.split("."))
+        trovati.append((parts, dentro(local, parts)))
+    verso = _declared(merged, "grain", "read_direction")
+    if verso:
+        trovati.append((("grain", "read_direction"),
+                        dentro(local, ("grain", "read_direction"))))
+    dp = local.get("deviation_probability")
+    if isinstance(dp, dict) and not _looks_like_envelope(dp):
+        for k in EI.DEVIATION_PROBABILITY_KEYS:
+            # il gate della finestra non legge envelope, e dei due versi si
+            # legge quello dichiarato
+            if k == "envelope" or k == ("reverse" if verso else "read_direction"):
+                continue
+            trovati.append((("deviation_probability", k), dp.get(k)))
+    else:
+        trovati.append((("deviation_probability",), dp))
+    maps = local.get("maps")
+    for nome in maps if isinstance(maps, dict) else ():
+        trovati += [(("maps", nome, k), dentro(maps, (nome, k)))
+                    for k in ("r", "clock")]
+    for asse, fuori in _VOICE_BLOCK_KEYS.items():
+        blocco = dentro(local, ("voices", asse))
+        if not isinstance(blocco, dict):
+            continue
+        strategy = dentro(merged, ("voices", asse, "strategy"))
+        if strategy == "chord_progression":
+            fuori = fuori | _CHORD_PROGRESSION_KEYS
+        elif strategy == "stochastic":      # identita' RNG, la mette il motore
+            fuori = fuori | {"seed", "stream_id"}
+        trovati += [(("voices", asse, k), v) for k, v in blocco.items()
+                    if k not in fuori]
+    for parts, value in trovati:
+        if isinstance(value, (list, dict)) and not _generator_node(value):
+            yield parts, value
+
+
+def _check_envelope_form(bag: Bag, doc: Document, bpath: KeyPath,
+                         parts: Tuple[str, ...], value: Any,
+                         merged: Dict[str, Any]) -> None:
+    """I guard di forma sul valore di una chiave engine.
+
+    Un dict si legge fuso, come arriva al motore: ``type`` nel documento e
+    ``points`` nello stream (o il contrario) fanno un envelope. Si segnala solo
+    cio' che e' scritto qui."""
+    path = bpath + parts
+    dotted = ".".join(str(k) for k in parts)
+    letto: Any = value
+    if isinstance(value, dict):
+        letto = merged
+        for k in parts:
+            letto = letto[k]
+        if _generator_node(letto.get("points")):
+            return
+        if "points" not in letto and _points_from_streams(doc, bpath, parts):
+            return
+    letto = _load_time_numbers(letto)
+    if parts == ("grain", "read_direction"):
+        # il motore ci mette sopra il suo ``type: step``
+        letto = {**(letto if isinstance(letto, dict) else {"points": letto}),
+                 "type": EI.READ_DIRECTION_INTERP}
+    problems = [p for p in FORM.envelope_problems(letto)
+                if not isinstance(value, dict) or not p.path or p.path[0] in value]
+    if isinstance(value, list):
+        problems = [p._replace(path=p.path[1:]) if p.path[:1] == ("points",)
+                    else p for p in problems]
+    _report_form(bag, path, problems, dotted)
+
+
+def _report_form(bag: Bag, path: KeyPath, problems: Sequence[FORM.Problem],
+                 label: str) -> None:
+    """I problemi di forma del valore ``path``, tolti quelli su cui un'altra
+    regola ha gia' detto qualcosa di piu' preciso."""
+    for p in [p for p in problems if not bag.has_error_at(path + p.path, path)]:
+        bag.add(path + p.path, f"{label}: {p.message}", code=p.code,
+                prefer_value=True)
+
+
+def _load_time_numbers(v: Any) -> Any:
+    """Il valore dopo il caricamento del motore, che valuta i conti fra
+    parentesi (``"(10/2)"``) anche dentro liste e dict."""
+    if isinstance(v, list):
+        return [_load_time_numbers(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _load_time_numbers(x) for k, x in v.items()}
+    return EX.load_time_value(v) if isinstance(v, str) else v
+
+
+def _points_from_streams(doc: Document, bpath: KeyPath,
+                         parts: Tuple[str, ...]) -> bool:
+    """Al dict del ``base:`` di documento i ``points`` li mette uno stream."""
+    streams = doc.get(("streams",))
+    if bpath != ("base",) or not isinstance(streams, dict):
+        return False
+    return any(_declared(doc.get(("streams", s, "base")), *parts, "points")
+               for s in streams)
 
 
 # ---------------------------------------------------------------------------
@@ -2665,7 +2824,7 @@ def _looks_like_envelope(v: Any) -> bool:
         return "points" in v
     if not isinstance(v, (list, tuple)) or not v:
         return False
-    if is_compact_env(v) or is_bp_group(v):
+    if is_bp_group(v) or FORM.attempts_compact(v):
         return True
     for item in v:
         if is_compact_env(item) or is_bp_group(item):
@@ -2686,10 +2845,9 @@ def _dp_body(bag: Bag, path: KeyPath, v: Any, dove: str) -> None:
 
     Da PGE v8 un corpo che non si costruisce come envelope e'
     ``InvalidFieldValueError``; prima ricadeva su ``AlwaysGate``, cioe' il
-    100% dei grani — il gate piu' lontano da quanto scritto. Il controllo e'
-    la meta' **conservativa** di quello dell'engine: segnala solo i corpi che
-    non sono un envelope in nessuna lettura, e lascia al runtime quelli che lo
-    sembrano e non si costruiscono.
+    100% dei grani — il gate piu' lontano da quanto scritto. Qui si segnalano
+    i corpi che non sono un envelope in nessuna lettura; quelli che lo sembrano
+    e non si costruiscono li dice ``_check_envelope_form``.
     """
     if v is None or v is False or isinstance(v, bool):
         return
@@ -2797,7 +2955,7 @@ def _rd_points(bag: Bag, path: KeyPath, points: Any) -> None:
 
 
 def _rd_item(bag: Bag, path: KeyPath, item: Any) -> None:
-    if is_compact_env(item) or has_compact_frame(item):
+    if FORM.attempts_compact(item):
         _rd_compact(bag, path, item)
         return
     if looks_like_bp_group(item):
@@ -2866,7 +3024,7 @@ def _check_read_direction(bag: Bag, bpath: KeyPath, grain: Dict[str, Any],
         _rd_points(bag, rpath + ("points",), raw.get("points"))
         return
     if isinstance(raw, (list, tuple)):
-        if is_compact_env(raw) or has_compact_frame(raw):
+        if FORM.attempts_compact(raw):
             _rd_compact(bag, rpath, raw)
         elif looks_like_bp_group(raw):
             _rd_group(bag, rpath, raw)
@@ -3199,16 +3357,14 @@ def _check_param_bounds(bag: Bag, path: KeyPath, dotted: str, v: Any,
     if not pts:
         return
     for i, p in enumerate(pts):
-        if isinstance(p, (list, tuple)) and len(p) in (2, 3):
+        # un ciclo compatto fra i breakpoint ha 3 elementi come [t, v, type]: il
+        # secondo e' il suo end_time, non un valore
+        if (isinstance(p, (list, tuple)) and len(p) in (2, 3)
+                and not isinstance(p[0], (list, tuple))):
             y = _num(p[1])
             if y is not None:
                 _check_bounds_value(bag, ppath + (i,), dotted, y,
                                     f"{dotted} t={p[0]!r}", units)
-            if len(p) == 3 and p[2] not in EI.INTERPOLATIONS:
-                bag.add(ppath + (i,),
-                        f"{dotted}: type per-punto '{p[2]}' non valido "
-                        "(linear | cubic | step).",
-                        code="bad-enum", prefer_value=True)
 
 
 def _check_window_value(bag: Bag, path: KeyPath, env: Any) -> None:
@@ -3916,7 +4072,7 @@ def _unreferenced(bag: Bag, path: KeyPath, var: str, where: str) -> None:
 
 
 def _check_compact_knob(bag: Bag, path: KeyPath, spec: Any, label: str) -> None:
-    """Forma compatta a cicli — i due vincoli propri dello studio (runtime
+    """Forma compatta a cicli in un Env dello studio (runtime
     ``value_generators.expand_compact``).
 
     Vale ovunque il runtime attraversi la seam ``expand_env``: le manopole di
@@ -3924,50 +4080,36 @@ def _check_compact_knob(bag: Bag, path: KeyPath, spec: Any, label: str) -> None:
     ``drift.step``) che passa da ``expand_params``. Non e' una regola del
     ``let:``, e' una regola della forma.
 
-    ``end_time`` dev'essere 1: l'Env vive su un asse normalizzato in [0, 1], non
-    sui secondi, e un ``end_time`` in secondi produce breakpoint tutti oltre il
-    bordo che il runtime appiattisce in hold **senza errore** — il tipo
-    peggiore. I punti del pattern devono essere coppie ``[x%, y]``: il tipo
-    d'interpolazione per-punto (3-tuple dell'engine) non ha rappresentazione
-    nelle forme statiche di Env di studio, dove ``type`` e' globale. In piu' un
-    warning sulle ``x%`` fuori scala, gemello di ``band-time`` ma su [0, 100]."""
-    if not is_compact_env(spec):
+    Due vincoli sono dello studio. ``end_time`` dev'essere 1: l'Env vive su un
+    asse normalizzato in [0, 1], non sui secondi. I punti del pattern devono
+    essere coppie ``[x%, y]``: il tipo d'interpolazione per-punto (3-tuple
+    dell'engine) non ha rappresentazione nelle forme statiche di Env di studio,
+    dove ``type`` e' globale. Tutto il resto lo giudica il motore: lo studio
+    espande con il suo builder, e la regola e' la stessa dei blocchi ``base:``
+    (``envelope_form.builder_problems``).
+
+    Una forma che il runtime non riconosce come compatta per uno slot sbagliato
+    (``n_reps: true``, un pattern vuoto) passa invariata e cade al primo uso,
+    con un errore che lo slot non lo nomina: qui si dice subito quale."""
+    if not FORM.attempts_compact(spec):
         return
-    if _num(spec[1]) != 1:
+    end_time = _num(spec[1])
+    if end_time is not None and end_time != 1:
         bag.add(path + (1,),
                 f"{label}: forma compatta, 'end_time' deve essere 1 (ricevuto "
-                f"{_num(spec[1]):g}) — l'Env vive su un asse normalizzato in "
-                "[0, 1], non in secondi (i breakpoint cadrebbero tutti oltre il "
-                "bordo, appiattiti in hold senza errore).",
+                f"{end_time:g}) — l'Env vive su un asse normalizzato in "
+                "[0, 1], non in secondi.",
                 code="compact-end-time", prefer_value=True,
                 data={"fix": {"kind": "rename-value", "new": "1"}})
-    for i, p in enumerate(spec[0]):
-        # un BP group dentro il pattern e' una lista a 2 elementi, quindi
-        # passerebbe il controllo sulle coppie: l'annidamento non esiste (PGE
-        # #64), ne' gruppi dentro pattern compatti ne' viceversa
-        if is_bp_group(p):
-            bag.add(path + (0, i),
-                    f"{label}: forma compatta, il punto {i} del pattern e' un "
-                    "BP group '[points, interp]' — l'annidamento non esiste. "
-                    "L'interpolazione della forma compatta e' il suo quarto "
-                    "elemento posizionale.",
-                    code="bp-group-nested", prefer_value=True)
-            continue
-        if len(p) != 2:
+    for i, p in enumerate([] if looks_like_bp_group(spec[0]) else spec[0]):
+        if isinstance(p, list) and len(p) != 2:
             bag.add(path + (0, i),
                     f"{label}: forma compatta, i punti del pattern devono "
                     f"essere coppie [x%, y] (ricevuto {list(p)!r}) — il tipo "
                     "per-punto non esiste in un Env di studio, usa 'type' "
                     "globale (quarto elemento della forma compatta).",
                     code="compact-point", prefer_value=True)
-            continue
-        x = _num(p[0])
-        if x is not None and not (0 <= x <= 100):
-            bag.add(path + (0, i, 0),
-                    f"{label}: forma compatta, x={x:g} fuori da [0, 100] (le X "
-                    "del pattern sono percentuali del ciclo).",
-                    types.DiagnosticSeverity.Warning, code="compact-x",
-                    prefer_value=True)
+    _report_form(bag, path, list(FORM.builder_problems(spec)), label)
 
 
 # ---------------------------------------------------------------------------

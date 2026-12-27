@@ -164,18 +164,30 @@ Tre strati, tutti puri e testabili senza LSP:
     parlerebbe una seconda volta su `5`, dove la regola del dominio ha gia'
     detto la cosa piu' precisa;
   - `deviation_probability` accetta corpi che il runtime costruisce e corpi che
-    rifiuta, e distinguerli del tutto vorrebbe dire portarsi in casa
-    `EnvelopeBuilder`. La regola e' quindi la **meta' conservativa**: segnala
-    solo i corpi che non sono un envelope in nessuna lettura (lista vuota,
-    lista di scalari, stringa), e lascia al runtime quelli che lo sembrano e
-    non si costruiscono. Un generatore dello studio (`{expr: ...}`, banda,
-    `values`) non si giudica affatto: diventa un envelope prima che l'engine lo
-    veda;
+    rifiuta. La sua regola segnala i corpi che non sono un envelope in nessuna
+    lettura (lista vuota, lista di scalari, stringa); quelli che lo sembrano e
+    non si costruiscono li dice la forma degli envelope (sotto). Un generatore
+    dello studio (`{expr: ...}`, banda, `values`) non si giudica affatto:
+    diventa un envelope prima che l'engine lo veda;
   - `onset` e `duration` sono **opzionali** per l'engine (PGE #220 e #205): le
     condizioni di esistenza di uno stream restano due, `stream_id` e `sample`.
     Lo `stack:` degli studi pretende comunque una durata, ed e' una regola
     dello studio, non dell'engine — le fasi si misurano sul tempo dello stream,
     non su quello del file audio.
+
+- **La forma di un envelope ha una funzione sola** (`envelope_form.py`, gl-ls
+  #53 e #59). Il motore ha portato i guard di forma in `EnvelopeBuilder` (PGE
+  #211) e nel costruttore di `Envelope` (#288), per ogni chiave; il runtime di
+  studio espande le manopole con quello stesso builder. Due specchi sarebbero
+  andati ciascuno per conto suo, percio' `builder_problems` e' il builder ed
+  `envelope_problems` il costruttore che lo chiama: `base:` passa dal secondo,
+  le manopole dal primo, piu' i due vincoli dello studio. L'accordo e' sul
+  **verdetto**: nessun problema se e solo se il motore costruisce, e
+  `test_forma_envelope_motore.py` lo prova su un corpus generato quando il
+  motore c'e'. Sul messaggio invece gl-ls e' libero: dove il motore dice
+  «elemento non riconosciuto» (`n_reps: 2.5`), qui si nomina lo slot. Dove una
+  regola piu' vecchia ha gia' parlato della stessa riga (l'interp di un gruppo,
+  il verso di `read_direction`) la forma tace.
 
 - **Un contesto che lo schema non conosce non e' il `root`** (gl-ls #48). Il
   ripiego di `context_for_path` per una chiave top-level ignota e' il contesto
@@ -316,12 +328,15 @@ Tre strati, tutti puri e testabili senza LSP:
   grafia `base.pointer.start.values`, col marcatore del generatore in coda al
   path — e in direzione sicura: quei valori l'engine li legge davvero in
   secondi.
-- La superficie posizionale degli envelope engine (forma compatta a cicli, BP
-  group `[points, interp]`) si valida per *forma*, non per grammatica: i
-  predicati sono quelli ufficiali della disambiguazione — cornice a 3-6
-  elementi con `end_time` numero e `n_reps` intero per la compatta, 2 elementi
-  con lista di punti e stringa per il gruppo — e una forma che non ricade in
-  nessuno dei due passa senza diagnostica invece di essere indovinata.
+- Il controllo dei **bounds** non entra nel pattern di una forma compatta, ne'
+  nei breakpoint in forma `{t, v}`: guarda i breakpoint nudi e i BP group.
+- La forma di un envelope si giudica dove il motore la costruisce sempre. Tace
+  sui valori che un'altra chiave copre (`density` sotto `fill_factor`,
+  `loop_dur` sotto `loop_end`, le probabilita' di un verso non dichiarato). Due
+  blocchi compatti che si toccano sotto `time_mode: normalized` si decidono
+  sull'ultima cifra dopo la scala del motore, che qui non si rifa'. Oltre
+  100.000 cicli non si controlla se la distribuzione temporale trabocca: e' un
+  conto da rifare a ogni tasto.
 
 - Il documento **patchato** da una combinazione di `for_each:` non si valida per
   intero. Una patch assegna la chiave che nomina, e un documento sano puo'

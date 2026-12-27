@@ -127,14 +127,14 @@ def test_parentesi_esterne(testo):
     assert EX.outer_parenthesized(testo) == E["expression"].outer_parenthesized(testo)
 
 
-def _eval_math_expressions():
-    """Il metodo vero del Generator, estratto dall'AST ed eseguito coi soli
+def valuta_al_caricamento(pge):
+    """Il metodo vero del Generator (``pge``: la cartella del pacchetto), estratto dall'AST ed eseguito coi soli
     ``math`` e ``re`` (come fa la parita' di PGE-ls): importare il modulo
     tirerebbe dentro il render."""
     import ast
     import math
     import re
-    src = Path(E["expression"].__file__).resolve().parents[1] / "engine" / "generator.py"
+    src = pge / "engine" / "generator.py"
     tree = ast.parse(src.read_text(encoding="utf-8"))
     fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
               and n.name == "_eval_math_expressions")
@@ -155,7 +155,9 @@ def _eval_math_expressions():
     "(pi)*2", "2*(3+4)", "(pi.real)", "(1 2)",
 ])
 def test_valutazione_al_caricamento(testo, capsys):
-    atteso = _eval_math_expressions()(testo)
+    valuta = valuta_al_caricamento(
+        Path(E["expression"].__file__).resolve().parents[1])
+    atteso = valuta(testo)
     capsys.readouterr()
     mio = EX.load_time_value(testo)
     assert mio == atteso and type(mio) is type(atteso)
