@@ -27,7 +27,7 @@ _CORREDO_FINTO = {CORREDO_KEY: [1.0]}
 _ENV_MARKERS = (*GEN_MARKERS, "range", "points", LINEAR_ENV_KEY)
 
 #: Le chiavi di ``percorso:`` che non sono traiettorie.
-_PERCORSO_RESERVED = frozenset({"k", "onset", "arco", "passo", "duration"})
+PERCORSO_RESERVED = frozenset({"k", "onset", "arco", "passo", "duration"})
 
 
 def segnaposto(valore: Any) -> bool:
@@ -243,7 +243,7 @@ def _mosse(data: Any) -> FrozenSet[Any]:
             _nomi_versions({k: v for k, v in versions.items()
                             if k not in VERSIONS_RESERVED}, out)
         if isinstance(percorso, dict):
-            out |= set(percorso) - _PERCORSO_RESERVED
+            out |= set(percorso) - PERCORSO_RESERVED
     return frozenset(out)
 
 

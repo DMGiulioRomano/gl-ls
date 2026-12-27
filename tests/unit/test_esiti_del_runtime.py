@@ -1,4 +1,4 @@
-"""Documenti su cui gl-ls e il runtime davano esiti diversi (gl-ls #79).
+"""Documenti su cui gl-ls e il runtime davano esiti diversi (gl-ls #79, #81).
 
 Ogni punto ha accanto i suoi vicini: il caso che il runtime accetta resta verde.
 In fondo gli stessi documenti passano dal runtime vero, quando c'e'.
@@ -359,16 +359,110 @@ def test_una_duration_fuori_posto_si_dice_una_volta():
     assert [d.code for d in _errori(testo)] == ["top-level-duration"]
 
 
+# --- 6. una traiettoria di ``percorso:`` senza valore a riposo (#81) ---------
+
+LEGGE_A = '{base: {pan: {expr: "a * 10"}}}'
+CAMMINA = "arco: 20, passo: 5"
+
+
+def _percorso(*entry, chiavi=CAMMINA + ", a: {base: 1, range: 2}", let="",
+              versioni=""):
+    return (TESTA + (f"let: {let}\n" if let else "")
+            + (f"versions: {{duration: 8, {versioni}}}\n" if versioni else "")
+            + f"percorso: {{{chiavi}}}\nstreams:\n"
+            + "".join(f"  g{k}: {e}\n" for k, e in enumerate(entry)))
+
+
+GRUPPO_A = '{let: {k: {expr: "a"}}, base: {pan: {expr: "k"}}}'
+
+# ``percorso`` genera, ``stack`` si ferma
+TRAIETTORIE = [
+    _percorso(LEGGE_A, chiavi=CAMMINA + ", duration: 6, a: {base: 1, range: 2}"),
+    _percorso(LEGGE_A, LEGGE_A, chiavi=CAMMINA + ", a: 3"),
+    _percorso(LEGGE_A, chiavi="onset: {values: [0, 10]}, a: {expr: '1 + 1'}"),
+    _percorso(LEGGE_A, chiavi="k: 2, onset: {ramp: {start: 0, stop: 9}}, a: 3"),
+    _percorso(GRUPPO_A),
+    # la mette solo ``percorso``: ``versions`` si ferma come ``stack``
+    _percorso('{base: {pan: {expr: "a"}, volume: {expr: "b"}}}',
+              let="{b: 1}", versioni="b: [1, 2]"),
+]
+# si fermano tutti
+TRAIETTORIE_ROSSE = [
+    (_percorso('{spread: {n: 2, over: {base.pan: {expr: "a * i"}}}}'), "'a'"),
+    (_percorso(LEGGE_A.replace("a *", "k *"), let='{k: {expr: "a"}}'), "'a'"),
+    (_percorso(GRUPPO_A, CORO), "'a'"),
+    (_percorso('{base: {pan: {expr: "a * foo"}}}'), "'foo'"),
+    (_percorso(LEGGE_A).replace(CAMMINATA + "\n", "").replace(
+        "range: 1", "range: 1, n: 3"), "'a'"),
+    # il blocco non regge: manca la timeline, o una sua chiave
+    (_percorso(LEGGE_A, chiavi="duration: 6, a: 3"), "'a'"),
+    (_percorso(LEGGE_A, chiavi="arco: 20, a: 3"), "'a'"),
+    (_percorso(LEGGE_A, chiavi=CAMMINA + ", onset: {values: [0]}, a: 3"), "'a'"),
+    (_percorso(LEGGE_A, chiavi="onset: {base: 3}, a: 3"), "'a'"),
+    (_percorso(LEGGE_A, chiavi="k: 3, onset: {values: [0, 10]}, a: 3"), "'a'"),
+    (_percorso(LEGGE_A, chiavi="k: 1.5, onset: {ramp: {start: 0, stop: 9}}, a: 3"),
+     "'a'"),
+    # una traiettoria che il percorso rifiuta, sua o di un'altra manopola
+    (_percorso(LEGGE_A, chiavi=CAMMINA + ", a: {values: [1, 2]}"), "'a'"),
+    (_percorso(LEGGE_A, chiavi=CAMMINA + ", a: 3, b: 2"), "'a'"),
+    (_percorso(LEGGE_A.replace("a *", "i *"), chiavi=CAMMINA + ", i: 3"), "'i'"),
+    # nessuno dei due blocchi le mette tutte
+    (_percorso('{base: {pan: {expr: "a + b"}}}', versioni="b: [1, 2]"), "'b'"),
+]
+
+
+@pytest.mark.parametrize("testo", TRAIETTORIE)
+def test_una_traiettoria_senza_riposo_e_un_avviso(testo):
+    (d,) = _diags(testo)
+    assert (d.severity.name, d.code) == ("Warning", "percorso-no-rest")
+    assert "'percorso' funziona" in d.message
+    assert "'stack'" in d.message and "'let:'" in d.message
+    assert "'a'" in d.message
+
+
+@pytest.mark.parametrize("testo, nome", TRAIETTORIE_ROSSE)
+def test_dove_si_ferma_anche_percorso_resta_un_errore(testo, nome):
+    errori = [d for d in _diags(testo) if d.code == "expr"]
+    assert errori and {d.severity.name for d in _diags(testo)} == {"Error"}
+    assert f"nome ignoto {nome}" in errori[0].message
+
+
+def test_una_traiettoria_e_un_numero():
+    """``percorso`` non puo' mettere un corredo: l'indice rompe comunque."""
+    (d,) = _diags(_percorso('{base: {pan: {expr: "a[0]"}}}'))
+    assert (d.severity.name, d.code) == ("Error", "expr")
+    assert "non e' un corredo" in d.message
+
+
+def test_la_mettono_tutti_e_due():
+    (d,) = _diags(_percorso(LEGGE_A, versioni="a: [1, 2]"))
+    assert (d.severity.name, d.code) == ("Warning", "versions-no-rest")
+    assert "'versions' e 'percorso' funzionano" in d.message
+
+
+def test_un_nome_per_blocco_in_due_espressioni_ferma_tutti():
+    testo = _percorso('{base: {pan: {expr: "a"}, volume: {expr: "b"}}}',
+                      versioni="b: [1, 2]")
+    assert [(d.severity.name, d.code) for d in _diags(testo)] == [
+        ("Error", "expr")] * 2
+
+
+def test_una_traiettoria_col_riposo_non_si_dice():
+    assert _diags(_percorso(LEGGE_A, let="{a: 1}")) == []
+
+
 # --- il confronto coi comandi veri -------------------------------------------
 
 
 def _runtime():
-    """``esito(testo, comando)``: l'errore di ``stack`` o ``versions``, o None."""
+    """``esito(testo, comando)``: l'errore di ``stack``, ``versions`` o
+    ``percorso``, o None."""
     try:
         import yaml
         from granstudies import bounds, for_each
         from granstudies.document_let import apply_document_let
         from granstudies.group_let import apply_group_let
+        from granstudies.percorso import generate_percorso_document
         from granstudies.spread import expand_spreads
         from granstudies.stack import build_stack_stream
         from granstudies.study_spec import (reject_non_dict_sections,
@@ -388,10 +482,13 @@ def _runtime():
             return
         streams = data.get("streams") or {}
         if any("spread" in e for e in streams.values()):
-            # ``_write_expanded_streams``, che ``cmd_versions`` chiama prima
+            # ``_write_expanded_streams``, che i due comandi chiamano prima
             expand_spreads(apply_group_let(streams),
                            global_spread=data.get("spread"))
-        generate_versions_documents(data, "t")
+        if comando == "percorso":
+            generate_percorso_document(data, "t")
+        else:
+            generate_versions_documents(data, "t")
 
     def esito(testo, comando):
         data = yaml.safe_load(testo)
@@ -416,7 +513,7 @@ VERDI = (VOCE_VERDI + GLOBALE_VERDI + N_VERDI + PASSO_VERDI
 
 
 def _comandi(testo):
-    return [c for c in ("stack", "versions") if f"\n{c}:" in testo]
+    return [c for c in ("stack", "versions", "percorso") if f"\n{c}:" in testo]
 
 
 @serve_il_runtime
@@ -450,3 +547,33 @@ def test_senza_passo_solo_versions_si_ferma(testo):
     assert runtime(testo, "stack") is None
     (d,) = _diags(testo)
     assert d.message.startswith(runtime(testo, "versions").split(" Rimedio:")[0])
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", TRAIETTORIE)
+def test_una_traiettoria_senza_riposo_ferma_solo_stack(testo):
+    assert runtime(testo, "percorso") is None
+    assert runtime(testo, "stack") is not None
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", [t for t, _n in TRAIETTORIE_ROSSE])
+def test_le_traiettorie_rosse_fermano_tutti(testo):
+    if "\nstack:" in testo:
+        assert None not in [runtime(testo, c) for c in _comandi(testo)]
+    else:
+        assert runtime(testo, "percorso") is not None
+
+
+@serve_il_runtime
+def test_i_casi_singoli_del_percorso():
+    tutti = _percorso(LEGGE_A, versioni="a: [1, 2]")
+    assert [runtime(tutti, c) is None for c in _comandi(tutti)] == [
+        False, True, True]
+    nessuno = _percorso('{base: {pan: {expr: "a"}, volume: {expr: "b"}}}',
+                        versioni="b: [1, 2]")
+    assert None not in [runtime(nessuno, c) for c in _comandi(nessuno)]
+    assert "non e' un corredo" in runtime(
+        _percorso('{base: {pan: {expr: "a[0]"}}}'), "percorso")
+    riposo = _percorso(LEGGE_A, let="{a: 1}")
+    assert [runtime(riposo, c) for c in _comandi(riposo)] == [None, None]

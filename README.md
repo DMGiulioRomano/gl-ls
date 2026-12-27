@@ -99,6 +99,10 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   `stack` si ferma. Dove si ferma anche `versions` (dentro `spread:`, nel `let:`
   di documento, uno stato che non la fornisce) resta un errore. Senza
   `duration` ne' `onset` le versioni non hanno un passo, ed e' un errore;
+- **traiettorie di `percorso:`** senza valore a riposo in `let:`: lo stesso
+  **warning**, con la stessa regola. Resta un errore se il blocco si ferma da
+  solo (nessuna timeline, una traiettoria che il runtime rifiuta o che nessuna
+  espressione legge);
 - **`for_each:`** (una cartella per combinazione, label `k=v__k=v`): la forma
   di un asse la dice il valore, nessun nome e' riservato. Una lista o un
   generatore e' una **manopola singola**, e la chiave e' un path puntato dentro

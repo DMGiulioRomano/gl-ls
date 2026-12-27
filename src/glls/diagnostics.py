@@ -1664,6 +1664,55 @@ def _versions_supplied(doc: Document, m: StudyModel) -> Dict[Any, Any]:
     return out
 
 
+def _letti_dal_comando(doc: Document, blocco: str) -> set:
+    """I nomi che il comando di ``blocco`` trova nelle espressioni del
+    documento: non quelle del blocco stesso, e non quelle del ``let:`` di
+    documento, che al load si risolve e sparisce."""
+    return {n for text in exprlang.expr_texts(
+                {k: v for k, v in doc.data.items() if k not in ("let", blocco)})
+            for n in exprlang.names_in(text)}
+
+
+def _percorso_supplied(doc: Document, m: StudyModel) -> Dict[Any, Any]:
+    """I nomi che ``percorso:`` fornisce in ogni sua istanza, con un
+    segnaposto: le traiettorie, che danno sempre un numero. Niente se il
+    comando si ferma comunque (``percorso.parse_percorso``): senza ``stack:``,
+    senza una timeline, con una traiettoria che rifiuta."""
+    percorso = doc.get(("percorso",))
+    if not isinstance(percorso, dict) or not m.has_stack:
+        return {}
+    onset = percorso.get("onset")
+    if "onset" in percorso:
+        if {"arco", "passo"} & set(percorso) or not isinstance(onset, dict):
+            return {}
+        ramp, values = onset.get("ramp"), onset.get("values")
+        k = percorso.get("k", len(values) if isinstance(values, list) else 1)
+        if (not _is_int(k) or k < 1
+                or isinstance(values, list) and k != len(values)
+                or not ("k" in percorso or "values" in onset or "n" in onset
+                        or isinstance(ramp, dict) and "step" in ramp)):
+            return {}
+    elif not {"arco", "passo"} <= set(percorso) or "k" in percorso:
+        return {}
+    nomi = [k for k in percorso if k not in manopole.PERCORSO_RESERVED]
+    letti = _letti_dal_comando(doc, "percorso")
+    if not all(k in letti and k not in ("i", "n") and _is_traiettoria(percorso[k])
+               for k in nomi):
+        return {}
+    return dict.fromkeys(nomi, 1.0)
+
+
+def _is_traiettoria(cfg: Any) -> bool:
+    """Uno scalare, una banda senza ``n`` o un nodo-expr
+    (``percorso._trajectory``)."""
+    if not isinstance(cfg, dict):
+        return _is_number(cfg)
+    if "values" in cfg or "ramp" in cfg:
+        return False
+    return ("base" not in cfg if "expr" in cfg
+            else "base" in cfg and set(cfg) <= _LET_BAND_KEYS)
+
+
 def _check_gain_compensation(bag: Bag, doc: Document, m: StudyModel) -> None:
     """Blocco top-level opzionale ``gain_compensation:`` (granstudies
     ``gainmap.parse_config``). Due sole chiavi: ``alpha`` in ``[0, 1]`` e
@@ -4153,7 +4202,7 @@ def _check_compact_knob(bag: Bag, path: KeyPath, spec: Any, label: str) -> None:
 
 def _reads_versions(doc: Document, p: KeyPath) -> bool:
     """Il nodo a ``p``, fuori da ``spread:``, si valuta dopo che ``versions:``
-    ha messo i suoi valori.
+    o ``percorso:`` ha messo i suoi valori.
 
     Non il ``let:`` di documento, che si risolve al load. E nemmeno quello di
     gruppo se c'e' una entry-spread: il comando scrive prima gli stream espansi
@@ -4165,9 +4214,35 @@ def _reads_versions(doc: Document, p: KeyPath) -> bool:
                 and any("spread" in cfg for _n, cfg in _streams_items(doc)))
 
 
+#: Come si dice che un comando mette il valore che a riposo manca.
+_NO_REST = {
+    "versions": "'versions' funziona, perche' ogni versione ne mette uno",
+    "percorso": "'percorso' funziona, perche' ogni istanza ne mette uno",
+}
+_NO_REST_TUTTI = ("'versions' e 'percorso' funzionano, perche' ogni versione e "
+                  "ogni istanza ne mettono uno")
+
+
+def _senza_riposo(scope: Manopole, comando: str, fornite: Dict[Any, Any],
+                  text: str, let: Dict[Any, Any]) -> Optional[ValueError]:
+    """L'espressione coi nomi che ``comando`` mette ogni volta: l'errore che
+    resta, o None. Un valore ce l'hanno, e qui non si sa quale."""
+    scope = scope.con({k: v for k, v in fornite.items() if k not in scope.valori})
+    if comando == "percorso":       # una traiettoria e' un numero: il tipo si sa
+        scope = replace(scope, mosse=scope.mosse - set(fornite))
+    try:
+        exprlang.eval_expr(text, {**scope.valori, **let})
+    except ValueError as e:
+        if scope.crede(e, let):
+            return e
+    return None
+
+
 def _check_expr_nodes(bag: Bag, doc: Document, m: StudyModel) -> None:
-    supplied = _versions_supplied(doc, m)
-    told: set = set()
+    supplied = {"versions": _versions_supplied(doc, m),
+                "percorso": _percorso_supplied(doc, m)}
+    # (nodo, errore a riposo, {comando che lo legge: i nomi che ci mette})
+    mancano: List[Tuple[KeyPath, ValueError, Dict[str, set]]] = []
     for entry in list(doc.iter_entries()):
         if entry.kind != "mapping":
             continue
@@ -4217,35 +4292,41 @@ def _check_expr_nodes(bag: Bag, doc: Document, m: StudyModel) -> None:
             continue
         # le manopole di documento/gruppo in scope entrano nella valutazione,
         # cosi' un riferimento a una manopola di ``let:`` non e' un 'nome ignoto'
-        senza_riposo: List[str] = []
         try:
-            try:
-                exprlang.eval_expr(text, {**scope.valori, **let})
-            except exprlang.NomeIgnoto as e:
-                if e.nome not in supplied or not _reads_versions(doc, p):
-                    raise
-                # un valore ce l'ha in ogni versione, e qui non si sa quale
-                fornite = {k: v for k, v in supplied.items()
-                           if k not in scope.valori}
-                usate = manopole.nomi_usati(value) - set(let) | {e.nome}
-                senza_riposo = sorted(usate & set(fornite))
-                scope = scope.con(fornite)
-                exprlang.eval_expr(text, {**scope.valori, **let})
+            exprlang.eval_expr(text, {**scope.valori, **let})
         except ValueError as e:
-            if scope.crede(e, let):
-                bag.add(p + ("expr",), str(e), code="expr", prefer_value=True)
+            comandi = ([c for c, nomi in supplied.items() if e.nome in nomi]
+                       if isinstance(e, exprlang.NomeIgnoto)
+                       and _reads_versions(doc, p) else [])
+            restano = {c: _senza_riposo(scope, c, supplied[c], text, let)
+                       for c in comandi}
+            usate = manopole.nomi_usati(value) - set(let) - set(scope.valori)
+            genera = {c: (usate | {e.nome}) & set(supplied[c])
+                      for c, resta in restano.items() if resta is None}
+            if genera:
+                mancano.append((p, e, genera))
                 continue
-        for nome in senza_riposo:
-            if nome in told:
-                continue
+            errore = next(iter(restano.values()), e)
+            if scope.crede(errore, let):
+                bag.add(p + ("expr",), str(errore), code="expr", prefer_value=True)
+
+    # un comando genera solo se legge tutti i nodi
+    funzionano = [c for c in supplied if all(c in g for _p, _e, g in mancano)]
+    told: set = set()
+    for p, e, genera in mancano:
+        if not funzionano:
+            bag.add(p + ("expr",), str(e), code="expr", prefer_value=True)
+            continue
+        for nome in sorted(genera[funzionano[0]] - told):
             told.add(nome)
+            come = (_NO_REST_TUTTI if len(funzionano) > 1
+                    else _NO_REST[funzionano[0]])
             bag.add(p + ("expr",),
-                    f"'{nome}' non ha un valore a riposo: 'versions' "
-                    "funziona, perche' ogni versione ne mette uno; 'stack' "
+                    f"'{nome}' non ha un valore a riposo: {come}; 'stack' "
                     "legge il documento a riposo e si ferma («nome ignoto»). "
                     f"Dichiaralo in 'let:', es. 'let: {{{nome}: ...}}'.",
-                    types.DiagnosticSeverity.Warning, code="versions-no-rest",
-                    prefer_value=True)
+                    types.DiagnosticSeverity.Warning,
+                    code=f"{funzionano[0]}-no-rest", prefer_value=True)
 
 
 # ---------------------------------------------------------------------------
