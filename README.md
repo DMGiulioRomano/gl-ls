@@ -62,7 +62,9 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   si tace. Le manopole di `spread.let` qui sono nomi ignoti: le vedono solo le
   espressioni dello stream generato. E un'espressione ereditata dallo `spread:`
   globale non vede le manopole di gruppo, che il runtime inietta prima della
-  fusione: se ha un omonimo nel suo `let`, usa quello;
+  fusione: se ha un omonimo nel suo `let`, usa quello. Uno `spread:` globale
+  senza `over` non genera niente da solo: lo si giudica fuso con ogni stream, e
+  quel che non va sta sullo stream che lo eredita;
 - **corredi** (`{list: [...]}`): dichiarazione malformata o nel blocco sbagliato,
   `spread.over` compreso, `len` di cio' che non e' un corredo, elementi che lo
   spread non legge (warning), tipo o `cycle` cambiati da `versions:`. L'errore

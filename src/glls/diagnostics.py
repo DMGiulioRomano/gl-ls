@@ -67,6 +67,10 @@ def _rng(span: Span) -> types.Range:
 
 def _range_for(doc: Document, path: KeyPath, prefer_value: bool = False) -> types.Range:
     e = doc.entry(doc.written_path(path))
+    if e is None and path[:1] == ("streams",) and path[2:3] == ("spread",):
+        # viene dal blocco ``spread:`` globale: sta sullo stream che lo eredita
+        e = doc.entry(doc.written_path(path[:3]))
+        prefer_value = False
     if e is None:
         return types.Range(start=types.Position(0, 0), end=types.Position(0, 1))
     if prefer_value or e.key_span is None:
@@ -1793,9 +1797,11 @@ def _check_global_spread(bag: Bag, doc: Document, m: StudyModel) -> None:
     ``streams:`` con la chiave ``spread`` ereditano via deep-merge. Da solo
     puo' essere parziale (es. solo un path in `over`, senza n proprio): la
     validazione del conteggio resta alle entry, dove avviene il merge —
-    qui si controllano solo path/strategy/expr, come per uno spread normale."""
+    qui si controllano solo path/strategy/expr, come per uno spread normale.
+    Senza ``over`` non c'e' niente da controllare qui: quel che c'e' lo giudica
+    ogni entry, fuso col suo."""
     spread = doc.get(("spread",))
-    if spread is not None:
+    if isinstance(spread, dict) and over_items(spread):
         _check_spread(bag, doc, m, ("spread",), spread, "(globale)", require_n=False)
 
 
@@ -4352,7 +4358,8 @@ def _check_corredi(bag: Bag, doc: Document, m: StudyModel) -> None:
     for nome, cfg in _streams_items(doc):
         base = ("streams", nome)
         _check_let_corredi(bag, doc, base + ("let",), cfg.get("let"), voce=False)
-        spread = cfg.get("spread")
+        spread = (_merged_spread(doc.get(("spread",)), cfg["spread"])
+                  if "spread" in cfg else None)
         if isinstance(spread, dict):
             _check_let_corredi(bag, doc, base + ("spread", "let"),
                                spread.get("let"), voce=True)

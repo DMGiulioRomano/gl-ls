@@ -451,6 +451,59 @@ def test_una_traiettoria_col_riposo_non_si_dice():
     assert _diags(_percorso(LEGGE_A, let="{a: 1}")) == []
 
 
+# --- 7. uno ``spread:`` globale che gli stream completano (#81) --------------
+
+OVER = "over: {base.pan: {values: [0, 1]}}"
+LEGGE_V = "base: {volume: {expr: 'v'}}, "
+
+
+def _incompleto(globale, *spread, altro=""):
+    return (TESTA + f"spread: {globale}\nstreams:\n"
+            + "".join(f"  g{k}: {{{altro}spread: {s}}}\n"
+                      for k, s in enumerate(spread)))
+
+
+COMPLETATI = [
+    _incompleto("{n: 2}", f"{{{OVER}}}"),
+    _incompleto("{n: 2}", "{over.base.pan: {values: [0, 1]}}"),
+    _incompleto("{n: 2, over: {}}", f"{{{OVER}}}"),
+    _incompleto("{let: {v: {expr: 'i + 1'}}}", f"{{{OVER}}}", altro=LEGGE_V),
+    # cio' che la entry riscrive non conta
+    _incompleto("{n: 0}", f"{{n: 2, {OVER}}}"),
+    _incompleto("{let: {v: {expr: 'z'}}}", f"{{let: {{v: {{expr: 'i'}}}}, {OVER}}}",
+                altro=LEGGE_V),
+    # nessuno lo eredita: non genera niente
+    _incompleto("{n: 2}") + f"  g: {ENTRY}\n",
+    TESTA + "spread: {n: 2}\n",
+]
+# (documento, codice, riga)
+NON_COMPLETATI = [
+    (_incompleto("{n: 2}", "{}"), "spread-no-over", "g0:"),
+    (_incompleto("{n: 2}", ""), "spread-no-over", "g0:"),
+    (_incompleto("{n: 2}", f"{{{OVER}}}", "{}"), "spread-no-over", "g1:"),
+    (_incompleto("{n: 3}", f"{{{OVER}}}"), "spread-count", "g0:"),
+    (_incompleto("{n: 0}", f"{{{OVER}}}"), "bad-n", "g0:"),
+    (_incompleto("{let: {v: {expr: 'z'}}}", f"{{{OVER}}}", altro=LEGGE_V),
+     "expr", "g0:"),
+    (_incompleto("{let: {v: {values: [1, 2]}}}", f"{{{OVER}}}", altro=LEGGE_V),
+     "spread-let-form", "g0:"),
+    (_incompleto("{let: {v: {list: [1, 2]}}}", f"{{{OVER}}}",
+                 altro=LEGGE_V.replace("'v'", "'v[0]'")), "corredo", "g0:"),
+]
+
+
+@pytest.mark.parametrize("testo", COMPLETATI)
+def test_un_globale_incompleto_non_e_un_errore(testo):
+    assert _diags(testo) == []
+
+
+@pytest.mark.parametrize("testo, codice, riga", NON_COMPLETATI)
+def test_il_globale_si_giudica_fuso_con_ogni_entry(testo, codice, riga):
+    (d,) = _diags(testo)
+    assert (d.severity.name, d.code) == ("Error", codice)
+    assert _riga(testo, d).startswith(riga)
+
+
 # --- il confronto coi comandi veri -------------------------------------------
 
 
@@ -577,3 +630,15 @@ def test_i_casi_singoli_del_percorso():
         _percorso('{base: {pan: {expr: "a[0]"}}}'), "percorso")
     riposo = _percorso(LEGGE_A, let="{a: 1}")
     assert [runtime(riposo, c) for c in _comandi(riposo)] == [None, None]
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", COMPLETATI)
+def test_i_completati_anche_per_il_runtime(testo):
+    assert runtime(testo, "stack") is None
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", [t for t, _c, _r in NON_COMPLETATI])
+def test_i_non_completati_anche_per_il_runtime(testo):
+    assert runtime(testo, "stack") is not None
