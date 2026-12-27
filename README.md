@@ -51,25 +51,30 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 - coerenza dei conteggi in `spread` (n dichiarato vs posseduti); con **`n` come
   envelope** il conteggio e' il picco di `n(t)`, e i conflitti col gate che il
   runtime genera su `base.volume` (`over.base.volume` dichiarato, volume gia'
-  envelope) sono errore;
+  envelope o scritto come espressione) sono errore;
 - **nodi-expr valutati davvero** (stessa grammatica del runtime): nomi ignoti,
   Env⊙Env, divisione per zero, `i`/`n` riservati in spread. Le manopole entrano
   coi loro valori, corredi pescati compresi;
 - **ogni voce di uno spread**: le expr di `spread.let` e di `over` si valutano
   per `i` da 0 a `n - 1` (fino a 256 voci), e l'errore nomina la prima che rompe:
   `ratio[i]` con piu' voci che elementi e' «voce 3 di 4: indice 2 fuori dal
-  corredo». Se `n` o l'indice li muove `versions:`, `percorso:` o `for_each:`,
+  corredo». Il `let` di queste expr puo' avere bande (un pescaggio per voce). Se
+  `n` o l'indice li muove `versions:`, `percorso:` o `for_each:`,
   si tace. Le manopole di `spread.let` qui sono nomi ignoti: le vedono solo le
   espressioni dello stream generato. E un'espressione ereditata dallo `spread:`
   globale non vede le manopole di gruppo, che il runtime inietta prima della
-  fusione: se ha un omonimo nel suo `let`, usa quello;
+  fusione: se ha un omonimo nel suo `let`, usa quello. Uno `spread:` globale
+  senza `over` non genera niente da solo: lo si giudica fuso con ogni stream, e
+  quel che non va sta sullo stream che lo eredita;
 - **corredi** (`{list: [...]}`): dichiarazione malformata o nel blocco sbagliato,
   `spread.over` compreso, `len` di cio' che non e' un corredo, elementi che lo
-  spread non legge (warning), tipo o `cycle` cambiati da `versions:`. L'errore
+  spread non legge (warning), tipo o `cycle` cambiati da `versions:`, a un
+  corredo di documento o di gruppo. L'errore
   sta sulla dichiarazione: chi usa un corredo gia' segnalato non ne aggiunge;
 - **manopole `let:`** a tre livelli (documento / gruppo `streams.*` / voce
   `spread.let`): ombreggiamento fra i livelli vietato, manopola non
-  referenziata da nessuna espressione, `values`/`ramp` in `spread.let`, nomi in
+  referenziata da nessuna espressione (di quella di gruppo contano solo le
+  espressioni del suo stream), `values`/`ramp` in `spread.let`, nomi in
   scope delle expr risolti anche sulle manopole; collisione fra `spread.let` e
   le variabili di `versions:`;
 - **forma compatta a cicli** (`[pattern, 1, n_reps, ...]`, il ventaglio
@@ -99,7 +104,13 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   variabile senza valore a riposo in `let:` e' un **warning**: `versions` genera,
   `stack` si ferma. Dove si ferma anche `versions` (dentro `spread:`, nel `let:`
   di documento, uno stato che non la fornisce) resta un errore. Senza
-  `duration` ne' `onset` le versioni non hanno un passo, ed e' un errore;
+  `duration` ne' `onset` le versioni non hanno un passo, ed e' un errore; lo e'
+  anche una manopola che nessuna espressione legge, o un blocco con le sole
+  chiavi riservate;
+- **traiettorie di `percorso:`** senza valore a riposo in `let:`: lo stesso
+  **warning**, con la stessa regola. Resta un errore se il blocco si ferma da
+  solo (nessuna timeline, una traiettoria che il runtime rifiuta o che nessuna
+  espressione legge);
 - **`for_each:`** (una cartella per combinazione, label `k=v__k=v`): la forma
   di un asse la dice il valore, nessun nome e' riservato. Una lista o un
   generatore e' una **manopola singola**, e la chiave e' un path puntato dentro

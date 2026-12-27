@@ -67,6 +67,10 @@ def _rng(span: Span) -> types.Range:
 
 def _range_for(doc: Document, path: KeyPath, prefer_value: bool = False) -> types.Range:
     e = doc.entry(doc.written_path(path))
+    if e is None and path[:1] == ("streams",) and path[2:3] == ("spread",):
+        # viene dal blocco ``spread:`` globale: sta sullo stream che lo eredita
+        e = doc.entry(doc.written_path(path[:3]))
+        prefer_value = False
     if e is None:
         return types.Range(start=types.Position(0, 0), end=types.Position(0, 1))
     if prefer_value or e.key_span is None:
@@ -1576,8 +1580,21 @@ def _check_versions(bag: Bag, doc: Document, m: StudyModel) -> None:
                     "un bool ne' un float.",
                     code="versions-chunk", prefer_value=True)
 
+    assi = set(versions) - set(VERSIONS_RESERVED)
+    # lasciato vuoto e' un blocco che si sta scrivendo, e gli assi puo' metterli
+    # una combinazione di ``for_each:``
+    if versions and not assi and not any(
+            p.split(".")[0] == "versions"
+            and p.split(".")[1:2] not in [[k] for k in VERSIONS_RESERVED]
+            for p in manopole.scritti_da_for_each(doc.data)):
+        bag.add(vpath,
+                "versions: servono assi oltre alle chiavi riservate "
+                "'onset'/'duration'/'chunk'. Dichiara almeno un asse, es. "
+                "'d: {values: [1, 2, 3]}'.",
+                code="versions-no-axes")
+
     # vuote valgono assenti, e una combinazione di ``for_each:`` puo' metterle
-    if (set(versions) - set(VERSIONS_RESERVED)
+    if (assi
             and all(versions.get(k) is None and not manopole.scrive_for_each(
                 doc.data, f"versions.{k}") for k in ("onset", "duration"))
             and not m.has_top_duration):    # quella offre gia' di spostarsi qui
@@ -1604,6 +1621,42 @@ def _check_versions(bag: Bag, doc: Document, m: StudyModel) -> None:
                     "values/ramp/banda/lista) o a stati (Forma 2: dict di bundle), "
                     "non entrambi.",
                     code="versions-mixed-axis")
+    _check_versions_lette(bag, doc, versions)
+
+
+def _check_versions_lette(bag: Bag, doc: Document,
+                          versions: Dict[Any, Any]) -> None:
+    """Ogni manopola di ``versions:`` dev'essere letta da un'espressione
+    (``versions.parse_version_axes``): sulla sua chiave, una volta."""
+    letti = _letti_dal_comando(doc, "versions")
+    # letta solo dal ``let:`` di documento, dove manca: e' gia' un nome ignoto
+    let = doc.get(("let",))
+    dette = manopole.nomi_usati(let) - set(_let_names(let))
+    for asse, val in versions.items():
+        if asse in VERSIONS_RESERVED or manopole.scrive_for_each(
+                doc.data, f"versions.{asse}"):
+            continue
+        form, seq, bundle = _versions_axis_form(val)
+        # un asse malformato si ferma prima, e non per questo
+        if form == "single" and isinstance(val, (dict, list)):
+            nomi = [(asse,)]
+        elif form == "form1" and len(seq) == len(val):
+            nomi = [(asse, k) for k in seq]
+        elif form == "form2" and len(bundle) == len(val):
+            nomi = [(asse, stato, k) for stato in bundle for k in val[stato]]
+        else:
+            continue
+        for kp in nomi:
+            nome = kp[-1]
+            if (nome in letti or nome in dette or nome == exprlang.LINEAR_ENV_KEY
+                    or nome in exprlang.CONSTANT_NAMES or nome in ("i", "n")):
+                continue        # quelli riservati il runtime li ferma per altro
+            dette.add(nome)
+            bag.add(("versions",) + kp,
+                    f"versions: la manopola '{nome}' non e' referenziata da "
+                    "nessuna espressione del documento. Usala in un nodo-expr "
+                    f"(es. \"expr: '{nome}'\") oppure toglila dal blocco.",
+                    code="versions-unreferenced")
 
 
 def _is_versions_sequence(sub: Any) -> bool:
@@ -1662,6 +1715,54 @@ def _versions_supplied(doc: Document, m: StudyModel) -> Dict[Any, Any]:
             out.update((k, manopole.finto(v)) for k, v in val[bundle[0]].items()
                        if all(k in val[state] for state in bundle))
     return out
+
+
+def _letti_dal_comando(doc: Document, blocco: str) -> set:
+    """I nomi che il comando di ``blocco`` trova nelle espressioni del
+    documento: non quelle del blocco stesso, e non quelle del ``let:`` di
+    documento, che al load si risolve e sparisce."""
+    return _nomi_letti(doc, {k: v for k, v in doc.data.items()
+                             if k not in ("let", blocco)})
+
+
+def _percorso_supplied(doc: Document, m: StudyModel) -> Dict[Any, Any]:
+    """I nomi che ``percorso:`` fornisce in ogni sua istanza, con un
+    segnaposto: le traiettorie, che danno sempre un numero. Niente se il
+    comando si ferma comunque (``percorso.parse_percorso``): senza ``stack:``,
+    senza una timeline, con una traiettoria che rifiuta."""
+    percorso = doc.get(("percorso",))
+    if not isinstance(percorso, dict) or not m.has_stack:
+        return {}
+    onset = percorso.get("onset")
+    if "onset" in percorso:
+        if {"arco", "passo"} & set(percorso) or not isinstance(onset, dict):
+            return {}
+        ramp, values = onset.get("ramp"), onset.get("values")
+        k = percorso.get("k", len(values) if isinstance(values, list) else 1)
+        if (not _is_int(k) or k < 1
+                or isinstance(values, list) and k != len(values)
+                or not ("k" in percorso or "values" in onset or "n" in onset
+                        or isinstance(ramp, dict) and "step" in ramp)):
+            return {}
+    elif not {"arco", "passo"} <= set(percorso) or "k" in percorso:
+        return {}
+    nomi = [k for k in percorso if k not in manopole.PERCORSO_RESERVED]
+    letti = _letti_dal_comando(doc, "percorso")
+    if not all(k in letti and k not in ("i", "n") and _is_traiettoria(percorso[k])
+               for k in nomi):
+        return {}
+    return dict.fromkeys(nomi, 1.0)
+
+
+def _is_traiettoria(cfg: Any) -> bool:
+    """Uno scalare, una banda senza ``n`` o un nodo-expr
+    (``percorso._trajectory``)."""
+    if not isinstance(cfg, dict):
+        return _is_number(cfg)
+    if "values" in cfg or "ramp" in cfg:
+        return False
+    return ("base" not in cfg if "expr" in cfg
+            else "base" in cfg and set(cfg) <= _LET_BAND_KEYS)
 
 
 def _check_gain_compensation(bag: Bag, doc: Document, m: StudyModel) -> None:
@@ -1744,9 +1845,11 @@ def _check_global_spread(bag: Bag, doc: Document, m: StudyModel) -> None:
     ``streams:`` con la chiave ``spread`` ereditano via deep-merge. Da solo
     puo' essere parziale (es. solo un path in `over`, senza n proprio): la
     validazione del conteggio resta alle entry, dove avviene il merge —
-    qui si controllano solo path/strategy/expr, come per uno spread normale."""
+    qui si controllano solo path/strategy/expr, come per uno spread normale.
+    Senza ``over`` non c'e' niente da controllare qui: quel che c'e' lo giudica
+    ogni entry, fuso col suo."""
     spread = doc.get(("spread",))
-    if spread is not None:
+    if isinstance(spread, dict) and over_items(spread):
         _check_spread(bag, doc, m, ("spread",), spread, "(globale)", require_n=False)
 
 
@@ -1987,11 +2090,18 @@ def _check_n_env_gate(bag: Bag, doc: Document, spath: KeyPath,
                 code="spread-n-gate")
         return
     volume, vkp = _gate_volume(doc, spath)
-    if _is_gate_level(doc, volume, vkp):
+    # assente vale 0 dB, e un numero puo' metterlo ogni combinazione
+    if (volume is None or _num(volume) is not None
+            or any(manopole.scrive_for_each(doc.data, ".".join(map(str, kp)))
+                   for kp in (vkp, spath[:-1] + ("base", "volume")))):
         return
+    # di un nodo-expr il risultato non conta: le manopole entrano solo nel suo
+    # ``let``, e il runtime qui trova ancora il nodo
+    cosa = ("un'espressione" if exprlang.is_expr_node(volume)
+            else "un envelope")
     bag.add(vkp,
             "spread: 'n' come envelope genera il gate su 'volume', ma il volume "
-            "dichiarato e' un envelope — il gate lo sovrascriverebbe. Il livello "
+            f"dichiarato e' {cosa} — il gate lo sovrascriverebbe. Il livello "
             "'voce accesa' dev'essere uno scalare; per un profilo di volume "
             "proprio usa 'n' scalare e scrivi gli envelope in 'over.base.volume'.",
             code="spread-n-gate", prefer_value=True)
@@ -2005,24 +2115,6 @@ def _gate_volume(doc: Document, spath: KeyPath) -> Tuple[Any, KeyPath]:
     if isinstance(entry_base, dict) and "volume" in entry_base:
         return entry_base["volume"], spath[:-1] + ("base", "volume")
     return doc.get(("base", "volume")), ("base", "volume")
-
-
-def _is_gate_level(doc: Document, volume: Any, vkp: KeyPath) -> bool:
-    """True se ``volume`` regge come livello scalare del gate. Assente vale 0
-    dB. Un nodo-expr si giudica dal risultato — il runtime lo vede gia'
-    risolto (``apply_document_let`` gira prima di ``expand_spreads``) — e se
-    non risolve staticamente si tace, come altrove."""
-    if volume is None or _num(volume) is not None:
-        return True
-    if not exprlang.is_expr_node(volume):
-        return False
-    try:
-        text, let = exprlang.parse_expr_node(volume)
-        out = exprlang.eval_expr(
-            text, {**let, **manopole.in_scope(doc, vkp).valori})
-    except ValueError:
-        return True
-    return _num(out) is not None
 
 
 _LET_BAND_KEYS = frozenset({"base", "range", "seed", "distribution", "drift"})
@@ -2053,44 +2145,56 @@ def _check_spread_let(bag: Bag, doc: Document, spath: KeyPath, spread: Any,
             _check_band(bag, doc, kp, node, f"spread.let['{var}']")
             continue
         if exprlang.is_expr_node(node):
-            _check_voci(bag, _scritto_o_spread(doc, spath, kp), kp + ("expr",),
-                        f"let:{var}", node, n, manopole.in_scope_del_nodo(
-                            doc, spath, scritto.get(var)
-                            if isinstance(scritto, dict) else None))
+            _check_strategy_expr(
+                bag, doc, spath, f"let:{var}", node, n,
+                manopole.in_scope_del_nodo(
+                    doc, spath, scritto.get(var)
+                    if isinstance(scritto, dict) else None),
+                _scritto_o_spread(doc, spath, kp), kp + ("expr",),
+                kp + ("let",))
 
 
 def _check_spread_expr(bag: Bag, doc: Document, spath: KeyPath, oe,
                        n: Optional[int], scope: Manopole) -> None:
-    """Valida la strategy expr di uno spread come il runtime: estrae le
-    bande-let (pescaggi random per-stream) prima del parse, poi valuta
-    l'espressione per ogni voce."""
-    strat = oe.strategy
+    """Valida la strategy expr di un path di ``over``."""
+    expr_kp = _scritto_o_spread(doc, spath, _over_marker_kp(spath, oe, "expr"))
+    _check_strategy_expr(bag, doc, spath, oe.path, oe.strategy, n, scope,
+                         expr_kp, expr_kp, _over_marker_kp(spath, oe, "let"))
+
+
+def _check_strategy_expr(bag: Bag, doc: Document, spath: KeyPath, nome: str,
+                         strat: Dict[str, Any], n: Optional[int],
+                         scope: Manopole, node_kp: KeyPath, expr_kp: KeyPath,
+                         let_kp: KeyPath) -> None:
+    """Una strategy expr, di ``over`` o di ``spread.let`` (``nome`` e' allora
+    ``let:<manopola>``), come il runtime la legge in ``spread._strategy``:
+    estrae le bande-let (pescaggi random per-stream) prima del parse, poi
+    valuta l'espressione per ogni voce."""
+    dove = (f"spread.let['{nome[4:]}']" if nome.startswith("let:")
+            else f"spread.over['{nome}']")
     node = strat
     rand_let: Dict[str, Any] = {}
     let = strat.get("let")
-    let_kp = _over_marker_kp(spath, oe, "let")
     if isinstance(let, dict):
         for var, v in let.items():
             if isinstance(v, dict) and any(k in v for k in GEN_MARKERS):
                 rand_let[var] = v
-                _check_let_band(bag, let_kp, var, v, oe.path)
+                _check_let_band(bag, let_kp, var, v, dove)
         node = {**strat, "let": {k: v for k, v in let.items()
                                  if k not in rand_let}}
 
-    expr_kp = _over_marker_kp(spath, oe, "expr")
     reserved = sorted({"i", "n"} & set(let if isinstance(let, dict) else ()))
-    expr_kp = _scritto_o_spread(doc, spath, expr_kp)
     if reserved:
-        msg = (f"spread.over['{oe.path}'] expr: {reserved} riservati (indice e "
+        msg = (f"{dove} expr: {reserved} riservati (indice e "
                "conteggio degli stream generati) — ridefinirli in 'let' e' errore.")
         # il nome puo' venire da una manopola iniettata: allora il nodo non ha
         # un ``let`` suo su cui dirlo
-        qui = let_kp if doc.entry(doc.written_path(let_kp)) else expr_kp
-        if not (expr_kp == spath and bag.detto(msg)):
+        qui = let_kp if doc.entry(doc.written_path(let_kp)) else node_kp
+        if not (node_kp == spath and bag.detto(msg)):
             bag.add(qui, msg, code="expr-reserved")
         return
     # un pescaggio-banda vale uno scalare, ma non si sa quale
-    _check_voci(bag, expr_kp, expr_kp, oe.path, node, n,
+    _check_voci(bag, node_kp, expr_kp, nome, node, n,
                 scope.con(dict.fromkeys(rand_let, 1.0)))
 
 
@@ -2135,26 +2239,26 @@ def _check_voci(bag: Bag, node_kp: KeyPath, expr_kp: KeyPath, nome: str,
 
 
 def _check_let_band(bag: Bag, kp: KeyPath, var: str, node: Dict[str, Any],
-                    path: str) -> None:
+                    dove: str) -> None:
     """Regole della banda-let (runtime ``spread._let_band``): unico generatore
     ammesso la banda (``base``), senza ``n`` proprio, solo chiavi-banda."""
     markers = sorted(k for k in GEN_MARKERS if k in node)
     if markers != ["base"]:
         bag.add(kp,
-                f"spread.over['{path}'] expr, 'let.{var}' usa {markers} — in "
+                f"{dove} expr, 'let.{var}' usa {markers} — in "
                 "'let' l'unico generatore ammesso e' la banda ('base').",
                 code="expr-let-band")
         return
     if "n" in node:
         bag.add(kp,
-                f"spread.over['{path}'] expr, 'let.{var}' dichiara 'n' — il "
+                f"{dove} expr, 'let.{var}' dichiara 'n' — il "
                 "conteggio e' dello spread, la banda-let pesca un valore per stream.",
                 code="expr-let-band")
         return
     extra = set(node) - _LET_BAND_KEYS
     if extra:
         bag.add(kp,
-                f"spread.over['{path}'] expr, 'let.{var}': chiavi non ammesse "
+                f"{dove} expr, 'let.{var}': chiavi non ammesse "
                 f"{sorted_keys(extra)} (solo {sorted(_LET_BAND_KEYS)}).",
                 code="expr-let-band")
 
@@ -4017,10 +4121,22 @@ def _is_number(v: Any) -> bool:
 def _referenced_names(doc: Document) -> set:
     """L'unione dei nomi referenziati da qualunque espressione del documento
     (i candidati a manopole effettivamente usate)."""
-    names: set = set()
-    for text in exprlang.expr_texts(doc.data):
-        names |= exprlang.names_in(text)
-    return names
+    return _nomi_letti(doc, doc.data)
+
+
+def _nomi_letti(doc: Document, node: Any) -> set:
+    """I nomi letti dalle espressioni di ``node`` e da quelle che una
+    combinazione di ``for_each:`` puo' scrivere: li' ogni testo vale, perche'
+    ``base.pan.expr: ['k', 'k * 2']`` e' una lista."""
+    testi = list(exprlang.expr_texts(node))
+    coda = [doc.data.get(FE.BLOCK)]
+    while coda:
+        x = coda.pop()
+        if isinstance(x, str):
+            testi.append(x)
+        elif isinstance(x, (dict, list)):
+            coda += x.values() if isinstance(x, dict) else x
+    return {n for text in testi for n in exprlang.names_in(text)}
 
 
 def _let_names(node: Any) -> List[str]:
@@ -4061,11 +4177,15 @@ def _check_let_blocks(bag: Bag, doc: Document, m: StudyModel) -> None:
         group_names = set(_let_names(group_let))
         gpath: KeyPath = ("streams", sname, "let")
         if isinstance(group_let, dict):
+            # la vede solo la sua entry, com'e' scritta: non un altro stream,
+            # e nemmeno lo ``spread:`` globale (``group_let._guard_referenced``)
+            suoi = _nomi_letti(doc, scfg)
             for var, val in group_let.items():
                 if var in doc_names:
                     _shadow(bag, gpath + (var,), var, "documento")
-                elif var not in used:
-                    _unreferenced(bag, gpath + (var,), var, f"gruppo '{sname}'")
+                elif var not in suoi:
+                    _unreferenced(bag, gpath + (var,), var, f"gruppo '{sname}'",
+                                  altrove=var in used)
                 _check_compact_knob(bag, gpath + (var,), val,
                                     f"streams['{sname}'].let['{var}']")
 
@@ -4098,11 +4218,14 @@ def _shadow(bag: Bag, path: KeyPath, var: str, ancestor: str) -> None:
             code="let-shadow")
 
 
-def _unreferenced(bag: Bag, path: KeyPath, var: str, where: str) -> None:
+def _unreferenced(bag: Bag, path: KeyPath, var: str, where: str,
+                  altrove: bool = False) -> None:
     bag.add(path,
             f"let: la manopola '{var}' ({where}) non e' referenziata da nessuna "
             "espressione — una manopola non usata e' inerte (come una variabile "
-            "di 'versions:' non referenziata).",
+            "di 'versions:' non referenziata)."
+            + (" Chi legge un'omonima fuori da questo stream non legge questa."
+               if altrove else ""),
             code="let-unreferenced")
 
 
@@ -4153,7 +4276,7 @@ def _check_compact_knob(bag: Bag, path: KeyPath, spec: Any, label: str) -> None:
 
 def _reads_versions(doc: Document, p: KeyPath) -> bool:
     """Il nodo a ``p``, fuori da ``spread:``, si valuta dopo che ``versions:``
-    ha messo i suoi valori.
+    o ``percorso:`` ha messo i suoi valori.
 
     Non il ``let:`` di documento, che si risolve al load. E nemmeno quello di
     gruppo se c'e' una entry-spread: il comando scrive prima gli stream espansi
@@ -4165,9 +4288,35 @@ def _reads_versions(doc: Document, p: KeyPath) -> bool:
                 and any("spread" in cfg for _n, cfg in _streams_items(doc)))
 
 
+#: Come si dice che un comando mette il valore che a riposo manca.
+_NO_REST = {
+    "versions": "'versions' funziona, perche' ogni versione ne mette uno",
+    "percorso": "'percorso' funziona, perche' ogni istanza ne mette uno",
+}
+_NO_REST_TUTTI = ("'versions' e 'percorso' funzionano, perche' ogni versione e "
+                  "ogni istanza ne mettono uno")
+
+
+def _senza_riposo(scope: Manopole, comando: str, fornite: Dict[Any, Any],
+                  text: str, let: Dict[Any, Any]) -> Optional[ValueError]:
+    """L'espressione coi nomi che ``comando`` mette ogni volta: l'errore che
+    resta, o None. Un valore ce l'hanno, e qui non si sa quale."""
+    scope = scope.con({k: v for k, v in fornite.items() if k not in scope.valori})
+    if comando == "percorso":       # una traiettoria e' un numero: il tipo si sa
+        scope = replace(scope, mosse=scope.mosse - set(fornite))
+    try:
+        exprlang.eval_expr(text, {**scope.valori, **let})
+    except ValueError as e:
+        if scope.crede(e, let):
+            return e
+    return None
+
+
 def _check_expr_nodes(bag: Bag, doc: Document, m: StudyModel) -> None:
-    supplied = _versions_supplied(doc, m)
-    told: set = set()
+    supplied = {"versions": _versions_supplied(doc, m),
+                "percorso": _percorso_supplied(doc, m)}
+    # (nodo, errore a riposo, {comando che lo legge: i nomi che ci mette})
+    mancano: List[Tuple[KeyPath, ValueError, Dict[str, set]]] = []
     for entry in list(doc.iter_entries()):
         if entry.kind != "mapping":
             continue
@@ -4217,35 +4366,41 @@ def _check_expr_nodes(bag: Bag, doc: Document, m: StudyModel) -> None:
             continue
         # le manopole di documento/gruppo in scope entrano nella valutazione,
         # cosi' un riferimento a una manopola di ``let:`` non e' un 'nome ignoto'
-        senza_riposo: List[str] = []
         try:
-            try:
-                exprlang.eval_expr(text, {**scope.valori, **let})
-            except exprlang.NomeIgnoto as e:
-                if e.nome not in supplied or not _reads_versions(doc, p):
-                    raise
-                # un valore ce l'ha in ogni versione, e qui non si sa quale
-                fornite = {k: v for k, v in supplied.items()
-                           if k not in scope.valori}
-                usate = manopole.nomi_usati(value) - set(let) | {e.nome}
-                senza_riposo = sorted(usate & set(fornite))
-                scope = scope.con(fornite)
-                exprlang.eval_expr(text, {**scope.valori, **let})
+            exprlang.eval_expr(text, {**scope.valori, **let})
         except ValueError as e:
-            if scope.crede(e, let):
-                bag.add(p + ("expr",), str(e), code="expr", prefer_value=True)
+            comandi = ([c for c, nomi in supplied.items() if e.nome in nomi]
+                       if isinstance(e, exprlang.NomeIgnoto)
+                       and _reads_versions(doc, p) else [])
+            restano = {c: _senza_riposo(scope, c, supplied[c], text, let)
+                       for c in comandi}
+            usate = manopole.nomi_usati(value) - set(let) - set(scope.valori)
+            genera = {c: (usate | {e.nome}) & set(supplied[c])
+                      for c, resta in restano.items() if resta is None}
+            if genera:
+                mancano.append((p, e, genera))
                 continue
-        for nome in senza_riposo:
-            if nome in told:
-                continue
+            errore = next(iter(restano.values()), e)
+            if scope.crede(errore, let):
+                bag.add(p + ("expr",), str(errore), code="expr", prefer_value=True)
+
+    # un comando genera solo se legge tutti i nodi
+    funzionano = [c for c in supplied if all(c in g for _p, _e, g in mancano)]
+    told: set = set()
+    for p, e, genera in mancano:
+        if not funzionano:
+            bag.add(p + ("expr",), str(e), code="expr", prefer_value=True)
+            continue
+        for nome in sorted(genera[funzionano[0]] - told):
             told.add(nome)
+            come = (_NO_REST_TUTTI if len(funzionano) > 1
+                    else _NO_REST[funzionano[0]])
             bag.add(p + ("expr",),
-                    f"'{nome}' non ha un valore a riposo: 'versions' "
-                    "funziona, perche' ogni versione ne mette uno; 'stack' "
+                    f"'{nome}' non ha un valore a riposo: {come}; 'stack' "
                     "legge il documento a riposo e si ferma («nome ignoto»). "
                     f"Dichiaralo in 'let:', es. 'let: {{{nome}: ...}}'.",
-                    types.DiagnosticSeverity.Warning, code="versions-no-rest",
-                    prefer_value=True)
+                    types.DiagnosticSeverity.Warning,
+                    code=f"{funzionano[0]}-no-rest", prefer_value=True)
 
 
 # ---------------------------------------------------------------------------
@@ -4271,7 +4426,8 @@ def _check_corredi(bag: Bag, doc: Document, m: StudyModel) -> None:
     for nome, cfg in _streams_items(doc):
         base = ("streams", nome)
         _check_let_corredi(bag, doc, base + ("let",), cfg.get("let"), voce=False)
-        spread = cfg.get("spread")
+        spread = (_merged_spread(doc.get(("spread",)), cfg["spread"])
+                  if "spread" in cfg else None)
         if isinstance(spread, dict):
             _check_let_corredi(bag, doc, base + ("spread", "let"),
                                spread.get("let"), voce=True)
@@ -4358,12 +4514,20 @@ def _check_corredi_mossi(bag: Bag, doc: Document) -> None:
     stessa politica di ``cycle``: altrimenti la validita' dello studio
     cambierebbe da una versione all'altra, e un fuori range comparirebbe solo
     in alcune combinazioni del prodotto cartesiano.
+
+    Contano i corredi di documento e quelli di gruppo, per nome: fra due gruppi
+    che ne dichiarano uno omonimo vince l'ultimo
+    (``document_let._declared_corredi``).
     """
-    dichiarati = {
-        nome: val
-        for nome, val in (doc.get(("let",)) or {}).items()
-        if exprlang.is_corredo(val)
-    } if isinstance(doc.get(("let",)), dict) else {}
+    dichiarati: Dict[Any, Any] = {}
+    for kp in [("let",)] + [("streams", s, "let") for s, _c in _streams_items(doc)]:
+        blocco = doc.get(kp)
+        for nome, val in blocco.items() if isinstance(blocco, dict) else ():
+            if manopole.scrive_for_each(doc.data, ".".join(
+                    map(str, kp + (nome, exprlang.CYCLE_KEY)))):
+                dichiarati.pop(nome, None)      # tipo e politica: non si sa
+            elif exprlang.is_corredo(val):
+                dichiarati[nome] = val
     if not dichiarati:
         return
     _walk_versions(bag, doc.get(("versions",)), dichiarati, ("versions",))
@@ -4387,7 +4551,9 @@ def _walk_versions(bag: Bag, nodo: Any, dichiarati: Dict[str, Any],
             continue
         qui = kp + (nome,)
         if nome in dichiarati:
-            _check_sostituzione(bag, nome, dichiarati[nome], val, qui)
+            if not manopole.scrive_for_each(bag.doc.data, ".".join(
+                    map(str, qui + (exprlang.CYCLE_KEY,)))):
+                _check_sostituzione(bag, nome, dichiarati[nome], val, qui)
             continue
         _walk_versions(bag, val, dichiarati, qui)
 

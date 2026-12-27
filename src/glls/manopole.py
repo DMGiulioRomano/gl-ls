@@ -13,7 +13,7 @@ si legge comunque — ma ``crede`` rifiuta gli errori che dipendono da loro.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, FrozenSet, Iterable, Mapping
+from typing import Any, Dict, FrozenSet, Iterable, Iterator, Mapping
 
 from . import exprlang, for_each as FE, generatori
 from .exprlang import CORREDO_KEY, LINEAR_ENV_KEY
@@ -27,7 +27,7 @@ _CORREDO_FINTO = {CORREDO_KEY: [1.0]}
 _ENV_MARKERS = (*GEN_MARKERS, "range", "points", LINEAR_ENV_KEY)
 
 #: Le chiavi di ``percorso:`` che non sono traiettorie.
-_PERCORSO_RESERVED = frozenset({"k", "onset", "arco", "passo", "duration"})
+PERCORSO_RESERVED = frozenset({"k", "onset", "arco", "passo", "duration"})
 
 
 def segnaposto(valore: Any) -> bool:
@@ -243,7 +243,7 @@ def _mosse(data: Any) -> FrozenSet[Any]:
             _nomi_versions({k: v for k, v in versions.items()
                             if k not in VERSIONS_RESERVED}, out)
         if isinstance(percorso, dict):
-            out |= set(percorso) - _PERCORSO_RESERVED
+            out |= set(percorso) - PERCORSO_RESERVED
     return frozenset(out)
 
 
@@ -269,12 +269,16 @@ def _nomi_versions(node: Dict[Any, Any], out: set) -> None:
 
 def scrive_for_each(data: Dict[Any, Any], path: str) -> bool:
     """Una combinazione di ``for_each:`` scrive ``path``, o lo contiene."""
+    return any(FE.overlap(p, path) for p in scritti_da_for_each(data))
+
+
+def scritti_da_for_each(data: Dict[Any, Any]) -> Iterator[str]:
+    """I path puntati che le combinazioni di ``for_each:`` scrivono."""
     assi = data.get(FE.BLOCK)
     if not isinstance(assi, dict):
-        return False
+        return
     for asse, cfg in assi.items():
         bundles = cfg.values() if FE.axis_form(cfg) == "states" else ({asse: None},)
-        if any(FE.overlap(str(p), path) for b in bundles if isinstance(b, dict)
-               for p in b):
-            return True
-    return False
+        for b in bundles:
+            if isinstance(b, dict):
+                yield from map(str, b)
