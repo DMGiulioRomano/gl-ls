@@ -30,6 +30,11 @@ _ENV_MARKERS = (*GEN_MARKERS, "range", "points", LINEAR_ENV_KEY)
 _PERCORSO_RESERVED = frozenset({"k", "onset", "arco", "passo", "duration"})
 
 
+def segnaposto(valore: Any) -> bool:
+    """Il corredo o l'envelope finto di chi non si e' risolto."""
+    return valore is _CORREDO_FINTO or valore is ENV_FINTO
+
+
 @dataclass(frozen=True)
 class Manopole:
     """I nomi in scope, e quanto fidarsi di ciascuno."""

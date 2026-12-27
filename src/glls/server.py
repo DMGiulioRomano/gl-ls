@@ -121,14 +121,17 @@ def did_close(ls: GllsServer, params: types.DidCloseTextDocumentParams) -> None:
 
 @server.feature(
     types.TEXT_DOCUMENT_COMPLETION,
-    types.CompletionOptions(trigger_characters=[":", " ", ".", "-"]),
+    types.CompletionOptions(trigger_characters=[
+        ":", " ", ".", "-", *completion_mod.EXPR_TRIGGERS]),
 )
 def completion(ls: GllsServer, params: types.CompletionParams
                ) -> List[types.CompletionItem]:
     uri = params.text_document.uri
     doc, m = ls.doc_of(uri)
+    trigger = params.context.trigger_character if params.context else None
     return completion_mod.complete(doc, m, params.position.line,
-                                   params.position.character, _file_dir(uri))
+                                   params.position.character, _file_dir(uri),
+                                   trigger)
 
 
 def _file_dir(uri: str) -> Optional[str]:

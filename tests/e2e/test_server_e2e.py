@@ -567,3 +567,27 @@ def test_un_nome_non_testuale_non_ferma_la_diagnostica(client, nome):
     diags = client.change(uri, rotto, 2)
     codici = {d["code"] for d in diags}
     assert {"unknown-key", "unknown-path", "multi-generator"} <= codici
+
+
+def test_completion_e_hover_di_un_corredo_in_una_expr(client):
+    uri = "file:///tmp/corredo.yml"
+    text = ('study_id: t\nlet: {ratio: {list: [2, 3]}}\nstreams:\n  g:\n'
+            '    spread:\n      n: 2\n      over:\n'
+            '        base.pan: {expr: ""}\n        base.onset: {expr: "ratio[i]"}\n')
+    client.open(uri, text)
+
+    def chiedi(col, trigger):
+        got = client.request("textDocument/completion", {
+            "textDocument": {"uri": uri}, "position": {"line": 7, "character": col},
+            "context": {"triggerKind": 2, "triggerCharacter": trigger}})
+        items = got["items"] if isinstance(got, dict) else got or []
+        return {i["label"]: i for i in items}
+
+    voci = chiedi(26, '"')
+    assert voci["ratio"]["insertText"] == "ratio[${1:i}]"
+    assert {"i", "n"} <= set(voci)
+    # le virgolette aprono la lista solo dentro un'espressione
+    assert chiedi(9, '"') == {}
+    h = client.request("textDocument/hover", {
+        "textDocument": {"uri": uri}, "position": {"line": 8, "character": 30}})
+    assert "[2, 3]" in h["contents"]["value"]

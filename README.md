@@ -155,13 +155,18 @@ path engine per `path:`, i valori ammessi in `values`/`baseline` di un asse a
 dominio enumerato (finestre, verso), path puntati per `spread.over`, file audio per
 `sample:`, snippet (nuovo asse, camminata, entry-spread, manopola a cicli).
 Funziona anche a documento sintatticamente rotto (inferenza dall'indentazione).
+Dentro una stringa `expr:` si propongono i nomi che quell'espressione vede:
+manopole di documento, di gruppo e di voce, `let` del nodo, `i`/`n` dove valgono.
+Un corredo arriva col suo indice (`ratio[i]`), e nudo dentro `len(`.
 
 **Hover** — documentazione di ogni chiave del DSL; bounds/default/unita' dei
 parametri engine; **zona percettiva della density** (ritmo / flutter / banda
 audio, dal continuum di Truax); conversioni hz/s/bpm sui valori della
 camminata; riepilogo dell'asse (generatore, n, strategy-X, unit risolta, e il
 dominio quando si enumera);
-legenda dei posizionali di una manopola in forma compatta a cicli.
+legenda dei posizionali di una manopola in forma compatta a cicli; **corredi**,
+nel `let:` e dentro una `expr`: gli elementi risolti, quanti sono, accordo o
+pattern, e per quelli pescati il seed (i numeri sono quelli che suonano).
 
 **Ricalcoli (code action)** — il cuore:
 
@@ -231,6 +236,7 @@ src/glls/
 ├── exprlang.py     # valutatore del nodo-expr (allineato a granstudies)
 ├── generatori.py   # rampa, banda, corredo: gli stessi numeri del runtime
 ├── manopole.py     # le manopole di `let:` coi loro valori, e chi le muove
+├── espressioni.py  # il cursore dentro un `expr:`, i nomi che vede, i corredi
 ├── convert.py      # conversioni hz/s/bpm e riscala tempi (pure, testate)
 ├── diagnostics.py  # le regole del runtime come diagnostiche LSP
 ├── completion.py   # inferenza contesto da indentazione + schema
