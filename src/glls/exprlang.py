@@ -652,7 +652,8 @@ def _len(node: ast.Call, scope: Mapping[str, Any]) -> int:
         che = "uno scalare" if _is_scalar(v) else "un envelope"
         raise ValueError(
             f"expr: 'len' vuole un corredo, ma '{name}' e' {che} — la "
-            "lunghezza di un envelope e' un dettaglio di rappresentazione."
+            "lunghezza di un envelope e' un dettaglio di rappresentazione, "
+            "non un fatto del linguaggio."
         )
     return len(corredo_values(v))
 

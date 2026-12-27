@@ -1688,6 +1688,7 @@ def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
     entries = expand_over_items(items)
     owned: List[Tuple[str, int]] = []
     expr_entries: List[Any] = []
+    senza_n = raw_n is None
     for oe in entries.values():
         _check_over_path(bag, m, _over_entry_kp(spath, oe), oe.path)
         strat = oe.strategy
@@ -1696,6 +1697,10 @@ def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
                     f"spread.over['{oe.path}']: serve una strategy (dict: values "
                     "| ramp | banda | expr), non un valore nudo.",
                     code="spread-strategy")
+            continue
+        if exprlang.is_corredo(strat):
+            senza_n = False     # la strategy c'era, ed e' quella sbagliata
+            _report_corredo_strategy(bag, spath, oe)
             continue
         markers = [k for k in _SPREAD_MARKERS if k in strat]
         if len(markers) != 1:
@@ -1758,12 +1763,22 @@ def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
                 f"Entry-spread '{entry}': conteggi discordanti ({det}) — "
                 "spread.n e i conteggi posseduti devono coincidere.",
                 code="spread-count")
-    elif not counts and require_n and n_noto:
+    elif not counts and require_n and senza_n:
         bag.add(spath,
                 f"Entry-spread '{entry}': nessuna fonte per n — dichiara "
                 "'n:' oppure una strategy che possiede il conteggio "
                 "(values, ramp piena, banda con n).",
                 code="spread-no-n")
+
+
+def _report_corredo_strategy(bag: Bag, spath: KeyPath, oe) -> None:
+    bag.add(_over_entry_kp(spath, oe),
+            f"spread: il path '{oe.path}' dichiara un corredo — un corredo non "
+            "e' una strategy: si dichiara in un 'let:' e si legge per indice. "
+            "Rimedio: per un valore per voce scritto a mano usa 'values'; per "
+            "leggere un corredo, dichiaralo nel 'let:' di gruppo e usa "
+            "\"{expr: 'ratio[i]'}\".",
+            code=codes.CORREDO)
 
 
 def _report_strategy_count(bag: Bag, spath: KeyPath, oe, markers: List[str]) -> None:
@@ -3876,6 +3891,9 @@ def _check_unknown_keys(bag: Bag, doc: Document, m: StudyModel) -> None:
             # i contesti env/axis condividono il vocabolario banda: gia' coperti
             if ctx == "walk" or (ctx == "axis" and key in ("rand", "cps")):
                 continue  # errori dedicati altrove
+            if ctx == "spread_strategy" and exprlang.is_corredo(value) and \
+                    key in (exprlang.CORREDO_KEY, exprlang.CYCLE_KEY):
+                continue  # un corredo fuori posto: lo dice _check_spread
             if ctx == "spread" and split_spread_over_key(key) is not None:
                 continue  # dotted over.<path>: path e strategy in _check_spread
             if "." in key and _dotted_override_zone(entry.path) and all(key.split(".")):

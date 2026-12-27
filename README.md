@@ -59,6 +59,10 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   `ratio[i]` con piu' voci che elementi e' «voce 3 di 4: indice 2 fuori dal
   corredo». Se `n` o l'indice li muove `versions:`, `percorso:` o `for_each:`,
   si tace;
+- **corredi** (`{list: [...]}`): dichiarazione malformata o nel blocco sbagliato,
+  `spread.over` compreso, `len` di cio' che non e' un corredo, elementi che lo
+  spread non legge (warning), tipo o `cycle` cambiati da `versions:`. L'errore
+  sta sulla dichiarazione: chi usa un corredo gia' segnalato non ne aggiunge;
 - **manopole `let:`** a tre livelli (documento / gruppo `streams.*` / voce
   `spread.let`): ombreggiamento fra i livelli vietato, manopola non
   referenziata da nessuna espressione, `values`/`ramp` in `spread.let`, nomi in
