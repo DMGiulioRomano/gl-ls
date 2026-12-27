@@ -35,6 +35,12 @@ def segnaposto(valore: Any) -> bool:
     return valore is _CORREDO_FINTO or valore is ENV_FINTO
 
 
+def finto(dichiarato: Any) -> Any:
+    """Un segnaposto del tipo di ``dichiarato``, se si legge a colpo d'occhio."""
+    return (_CORREDO_FINTO if exprlang.is_corredo(dichiarato)
+            else ENV_FINTO if isinstance(dichiarato, list) else 1.0)
+
+
 @dataclass(frozen=True)
 class Manopole:
     """I nomi in scope, e quanto fidarsi di ciascuno."""
@@ -115,9 +121,7 @@ def con_voci(fuori: Manopole, spread: Any) -> Manopole:
     voci = spread.get("let") if isinstance(spread, dict) else None
     if not isinstance(voci, dict):
         return fuori
-    return fuori.con({k: _CORREDO_FINTO if exprlang.is_corredo(v)
-                      else ENV_FINTO if isinstance(v, list) else 1.0
-                      for k, v in voci.items()})
+    return fuori.con({k: finto(v) for k, v in voci.items()})
 
 
 def in_scope(doc: Document, path: KeyPath) -> Manopole:

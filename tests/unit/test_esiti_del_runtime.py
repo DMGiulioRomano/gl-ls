@@ -236,3 +236,84 @@ def test_la_camminata_e_l_asse_non_contano_tutti_e_due(testo, riga, quali):
 @pytest.mark.parametrize("testo", N_VERDI)
 def test_conta_uno_solo(testo):
     assert _errori(testo) == []
+
+
+# --- 4. una variabile di ``versions:`` senza valore a riposo -----------------
+
+LEGGE = '{base: {pan: {expr: "apertura * 10"}}}'
+
+
+def _versioni(*entry, versioni="apertura: {values: [1, 2]}", let=""):
+    return (TESTA + (f"let: {let}\n" if let else "")
+            + f"versions: {{duration: 8, {versioni}}}\n"
+            + "streams:\n" + "".join(f"  g{k}: {e}\n"
+                                     for k, e in enumerate(entry)))
+
+
+GRUPPO = '{let: {k: {expr: "apertura"}}, base: {pan: {expr: "k"}}}'
+CORO = '{spread: {n: 2, over: {base.pan: {expr: "i"}}}}'
+
+# ``versions`` genera, ``stack`` si ferma
+SENZA_RIPOSO = [
+    _versioni(LEGGE),
+    _versioni(LEGGE, LEGGE),
+    _versioni(GRUPPO),
+    _versioni('{base: {pan: {expr: "a", let: {a: {expr: "apertura"}}}}}'),
+    _versioni("{stack: {density: {base: {expr: 'apertura'}}}}"),
+    _versioni('{base: {volume: {expr: "apertura"}}, '
+              'spread: {n: 2, over: {base.pan: {expr: "i"}}}}'),
+    _versioni(LEGGE, versioni="apertura: [1, 2]"),
+    _versioni(LEGGE, versioni="a: {x: {apertura: 1}, y: {apertura: 2}}"),
+    _versioni('{base: {pan: {expr: "apertura[0]"}}}',
+              versioni="a: {x: {apertura: {list: [1]}}, y: {apertura: {list: [2]}}}"),
+]
+# si fermano tutti e due
+SENZA_RIPOSO_ROSSI = [
+    (_versioni('{spread: {n: 2, over: {base.pan: {expr: "apertura"}}}}'),
+     "nome ignoto 'apertura'"),
+    (_versioni('{spread: {n: {expr: "apertura"}, over: {base.pan: {expr: "i"}}}}'),
+     "nome ignoto 'apertura'"),
+    (_versioni('{base: {pan: {expr: "k"}}}', let='{k: {expr: "apertura"}}'),
+     "nome ignoto 'apertura'"),
+    # con uno spread nel documento ``versions`` risolve i gruppi a riposo
+    (_versioni(GRUPPO, CORO), "nome ignoto 'apertura'"),
+    # uno stato non la fornisce
+    (_versioni(LEGGE, '{base: {volume: {expr: "altro", let: {altro: 0}}}}',
+               versioni="a: {x: {apertura: 1}, y: {altro: 2}}"),
+     "nome ignoto 'apertura'"),
+    (_versioni(LEGGE, versioni="apertura: 3"), "nome ignoto 'apertura'"),
+    # l'errore vero, dietro la variabile che manca
+    (_versioni('{base: {pan: {expr: "apertura * foo"}}}'), "nome ignoto 'foo'"),
+    (_versioni(LEGGE).replace(CAMMINATA + "\n", "").replace(
+        "range: 1", "range: 1, n: 3"), "nome ignoto 'apertura'"),
+]
+
+
+@pytest.mark.parametrize("testo", SENZA_RIPOSO)
+def test_una_variabile_senza_riposo_e_un_avviso(testo):
+    (d,) = _diags(testo)        # uno, anche se la leggono in due
+    assert (d.severity.name, d.code) == ("Warning", "versions-no-rest")
+    assert "'versions' funziona" in d.message
+    assert "'stack'" in d.message and "'let:'" in d.message
+    assert "'apertura'" in d.message
+
+
+@pytest.mark.parametrize("testo, atteso", SENZA_RIPOSO_ROSSI)
+def test_dove_si_ferma_anche_versions_resta_un_errore(testo, atteso):
+    (d,) = _diags(testo)
+    assert (d.severity.name, d.code) == ("Error", "expr")
+    assert atteso in d.message
+
+
+def test_due_variabili_nella_stessa_espressione():
+    testo = _versioni('{base: {pan: {expr: "apertura * giro"}}}',
+                      versioni="apertura: [1, 2], giro: [1, 2]")
+    avvisi = _diags(testo)
+    assert [d.code for d in avvisi] == ["versions-no-rest"] * 2
+    assert [d.message.split("'")[1] for d in avvisi] == ["apertura", "giro"]
+
+
+def test_col_riposo_non_si_dice_niente():
+    assert _diags(_versioni(LEGGE, let="{apertura: 1}")) == []
+    assert _diags(_versioni('{base: {pan: {expr: "apertura", '
+                            'let: {apertura: 0}}}}')) == []

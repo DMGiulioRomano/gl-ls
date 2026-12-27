@@ -1619,6 +1619,28 @@ def _versions_axis_form(val: Any):
     return "empty", seq, bundle
 
 
+def _versions_supplied(doc: Document, m: StudyModel) -> Dict[Any, Any]:
+    """I nomi che ``versions:`` fornisce in ogni sua combinazione, con un
+    segnaposto: di un asse a stati, solo quelli di tutti gli stati. Senza
+    ``stack:`` il comando non parte, e non fornisce niente."""
+    versions = doc.get(("versions",))
+    if not isinstance(versions, dict) or not m.has_stack:
+        return {}
+    out: Dict[Any, Any] = {}
+    for name, val in versions.items():
+        if name in VERSIONS_RESERVED or not isinstance(val, (dict, list)):
+            continue
+        form, seq, bundle = _versions_axis_form(val)
+        if form == "single":
+            out[name] = 1.0
+        elif form == "form1":
+            out.update(dict.fromkeys(seq, 1.0))
+        elif form == "form2":
+            out.update((k, manopole.finto(v)) for k, v in val[bundle[0]].items()
+                       if all(k in val[state] for state in bundle))
+    return out
+
+
 def _check_gain_compensation(bag: Bag, doc: Document, m: StudyModel) -> None:
     """Blocco top-level opzionale ``gain_compensation:`` (granstudies
     ``gainmap.parse_config``). Due sole chiavi: ``alpha`` in ``[0, 1]`` e
@@ -4106,7 +4128,23 @@ def _check_compact_knob(bag: Bag, path: KeyPath, spec: Any, label: str) -> None:
 # Nodi-expr: stessa diagnostica del runtime
 
 
+def _reads_versions(doc: Document, p: KeyPath) -> bool:
+    """Il nodo a ``p``, fuori da ``spread:``, si valuta dopo che ``versions:``
+    ha messo i suoi valori.
+
+    Non il ``let:`` di documento, che si risolve al load. E nemmeno quello di
+    gruppo se c'e' una entry-spread: il comando scrive prima gli stream espansi
+    del documento a riposo, e per farlo risolve i gruppi
+    (``granstudies.__main__._write_expanded_streams``)."""
+    if p[0] in ("let", "versions", "percorso", "for_each"):
+        return False
+    return not (p[0] == "streams" and p[2:3] == ("let",)
+                and any("spread" in cfg for _n, cfg in _streams_items(doc)))
+
+
 def _check_expr_nodes(bag: Bag, doc: Document, m: StudyModel) -> None:
+    supplied = _versions_supplied(doc, m)
+    told: set = set()
     for entry in list(doc.iter_entries()):
         if entry.kind != "mapping":
             continue
@@ -4156,11 +4194,35 @@ def _check_expr_nodes(bag: Bag, doc: Document, m: StudyModel) -> None:
             continue
         # le manopole di documento/gruppo in scope entrano nella valutazione,
         # cosi' un riferimento a una manopola di ``let:`` non e' un 'nome ignoto'
+        senza_riposo: List[str] = []
         try:
-            exprlang.eval_expr(text, {**scope.valori, **let})
+            try:
+                exprlang.eval_expr(text, {**scope.valori, **let})
+            except exprlang.NomeIgnoto as e:
+                if e.nome not in supplied or not _reads_versions(doc, p):
+                    raise
+                # un valore ce l'ha in ogni versione, e qui non si sa quale
+                fornite = {k: v for k, v in supplied.items()
+                           if k not in scope.valori}
+                usate = manopole.nomi_usati(value) - set(let) | {e.nome}
+                senza_riposo = sorted(usate & set(fornite))
+                scope = scope.con(fornite)
+                exprlang.eval_expr(text, {**scope.valori, **let})
         except ValueError as e:
             if scope.crede(e, let):
                 bag.add(p + ("expr",), str(e), code="expr", prefer_value=True)
+                continue
+        for nome in senza_riposo:
+            if nome in told:
+                continue
+            told.add(nome)
+            bag.add(p + ("expr",),
+                    f"'{nome}' non ha un valore a riposo: 'versions' "
+                    "funziona, perche' ogni versione ne mette uno; 'stack' "
+                    "legge il documento a riposo e si ferma («nome ignoto»). "
+                    f"Dichiaralo in 'let:', es. 'let: {{{nome}: ...}}'.",
+                    types.DiagnosticSeverity.Warning, code="versions-no-rest",
+                    prefer_value=True)
 
 
 # ---------------------------------------------------------------------------

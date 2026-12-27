@@ -94,7 +94,10 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   se il primo punto non supera il bordo della zona precedente, l'engine trasla
   di `DISCONTINUITY_OFFSET` in silenzio e gl-ls avvisa;
 - **`versions:` ad assi ortogonali**: discriminatore Forma 1 (manopole
-  co-varianti) / Forma 2 (stati nominati) e segnalazione degli assi misti;
+  co-varianti) / Forma 2 (stati nominati) e segnalazione degli assi misti. Una
+  variabile senza valore a riposo in `let:` e' un **warning**: `versions` genera,
+  `stack` si ferma. Dove si ferma anche `versions` (dentro `spread:`, nel `let:`
+  di documento, uno stato che non la fornisce) resta un errore;
 - **`for_each:`** (una cartella per combinazione, label `k=v__k=v`): la forma
   di un asse la dice il valore, nessun nome e' riservato. Una lista o un
   generatore e' una **manopola singola**, e la chiave e' un path puntato dentro
