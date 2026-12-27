@@ -80,11 +80,12 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 - **forma degli envelope** (PGE #211 e #288), con la stessa regola per i valori
   di `base:` — ogni chiave che accetta un envelope, comprese `voices.*`,
   `deviation_probability`, `maps.*` e la `curve` delle finestre — e per le
-  manopole qui sopra: `n_reps` intero >= 1, `end_time` finito e oltre l'istante
-  in cui il blocco comincia, `x%` in [0, 100] e mai all'indietro (ripetuta va
-  bene), punti piatti con x e y numeri (`true` non e' `1`), distribuzione
-  temporale nel registro e coi parametri costruibili, elemento non riconosciuto
-  in una lista, dict senza `points`. Sono errori: il motore non parte;
+  manopole qui sopra: `n_reps` intero da 1 a 100 000 (il tetto del motore, PGE
+  #324), `end_time` finito e oltre l'istante in cui il blocco comincia, `x%` in
+  [0, 100] e mai all'indietro (ripetuta va bene), punti piatti con x e y numeri
+  (`true` non e' `1`), distribuzione temporale nel registro e coi parametri
+  costruibili, elemento non riconosciuto in una lista, dict senza `points`. Sono
+  errori: il motore non parte;
 - **BP group** (`[points, interp]`, la macrozona con interpolazione propria,
   PGE #64), in forma diretta e dentro un envelope misto: `interp` fuori da
   linear/cubic/step, gruppo con meno di 2 punti (nessun segmento interno),
