@@ -357,3 +357,96 @@ def test_una_duration_fuori_posto_si_dice_una_volta():
     """Quella top-level offre gia' di spostarsi in ``versions:``."""
     testo = _passo(ASSE, extra="duration: 8\n")
     assert [d.code for d in _errori(testo)] == ["top-level-duration"]
+
+
+# --- il confronto coi comandi veri -------------------------------------------
+
+
+def _runtime():
+    """``esito(testo, comando)``: l'errore di ``stack`` o ``versions``, o None."""
+    try:
+        import yaml
+        from granstudies import bounds, for_each
+        from granstudies.document_let import apply_document_let
+        from granstudies.group_let import apply_group_let
+        from granstudies.spread import expand_spreads
+        from granstudies.stack import build_stack_stream
+        from granstudies.study_spec import (reject_non_dict_sections,
+                                            resolve_streams)
+        from granstudies.versions import generate_versions_documents
+
+        bounds.default_output_sr()
+    except Exception:
+        return None
+
+    def genera(data, comando):
+        reject_non_dict_sections(data)
+        data = apply_document_let(data)
+        if comando == "stack":
+            for spec in resolve_streams(data, "t"):
+                build_stack_stream(spec)
+            return
+        streams = data.get("streams") or {}
+        if any("spread" in e for e in streams.values()):
+            # ``_write_expanded_streams``, che ``cmd_versions`` chiama prima
+            expand_spreads(apply_group_let(streams),
+                           global_spread=data.get("spread"))
+        generate_versions_documents(data, "t")
+
+    def esito(testo, comando):
+        data = yaml.safe_load(testo)
+        try:
+            for combo in for_each.parse(data) or [for_each.EMPTY]:
+                genera(for_each.apply(data, combo), comando)
+        except ValueError as exc:
+            return str(exc)
+        return None
+    return esito
+
+
+runtime = _runtime()
+serve_il_runtime = pytest.mark.skipif(
+    runtime is None, reason="granstudies (col submodule engine) non importabile")
+
+ROSSI = ([VOCE_IN_OVER, VOCE_IN_LET] + [t for t, _m in GLOBALE_ROSSI]
+         + [_globale(SENZA_LET)] + [t for t, _r, _q in N_ROSSI]
+         + [t for t, _m in SENZA_RIPOSO_ROSSI])
+VERDI = (VOCE_VERDI + GLOBALE_VERDI + N_VERDI + PASSO_VERDI
+         + [_versioni(LEGGE, let="{apertura: 1}")])
+
+
+def _comandi(testo):
+    return [c for c in ("stack", "versions") if f"\n{c}:" in testo]
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", ROSSI)
+def test_rossi_anche_per_il_runtime(testo):
+    esiti = [runtime(testo, c) for c in _comandi(testo)]
+    assert esiti and None not in esiti
+    # lo stesso testo, dove la regola e' una espressione
+    (d,) = _errori(testo)
+    if d.message.startswith("spread:"):
+        assert any(d.message in e for e in esiti)
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", VERDI)
+def test_verdi_anche_per_il_runtime(testo):
+    for comando in _comandi(testo):
+        assert runtime(testo, comando) is None
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", SENZA_RIPOSO)
+def test_senza_riposo_solo_stack_si_ferma(testo):
+    assert runtime(testo, "versions") is None
+    assert runtime(testo, "stack") is not None
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", PASSO_ROSSI)
+def test_senza_passo_solo_versions_si_ferma(testo):
+    assert runtime(testo, "stack") is None
+    (d,) = _diags(testo)
+    assert d.message.startswith(runtime(testo, "versions").split(" Rimedio:")[0])
