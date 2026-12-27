@@ -79,6 +79,8 @@ class Document:
     duplicates: List[Tuple[KeyPath, Span, Span]] = field(default_factory=list)
     syntax_error: Optional[SyntaxIssue] = None
     _tokens: Optional[List[Mark]] = field(default=None, repr=False, compare=False)
+    #: le manopole gia' risolte, per livello: le tiene ``manopole.py``
+    manopole: Dict[Any, Any] = field(default_factory=dict, repr=False, compare=False)
 
     # ------------------------------------------------------------------
     def get(self, path: KeyPath, default: Any = None) -> Any:

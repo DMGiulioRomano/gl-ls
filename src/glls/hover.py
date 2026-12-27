@@ -14,7 +14,7 @@ from lsprotocol import types
 from . import engine_expr as EX
 from . import engine_info as EI
 from . import for_each as FE
-from . import positions, schema
+from . import espressioni, exprlang, positions, schema
 from .convert import as_num as _num, fmt_num
 from .merged import axis_slot
 from .model import (AXES_RESERVED, STACK_RESERVED, StudyModel, bp_group_summary,
@@ -108,6 +108,10 @@ def hover(doc: Document, m: StudyModel, line: int, character: int,
 
     if where == "key":
         return _hover_key(doc, m, path, rng)
+    if str(path[-1]).split(".")[-1] == "expr":
+        corredo = _hover_corredo_letto(doc, path, line, character)
+        if corredo is not None:
+            return corredo
     return _hover_value(doc, m, path, rng, file_dir)
 
 
@@ -275,12 +279,31 @@ def _hover_knob(doc: Document, path: KeyPath, name: str,
                 rng: Optional[types.Range]) -> Optional[types.Hover]:
     """Hover sul nome di una manopola di ``let:``. La forma compatta a cicli
     (solo documento e gruppo: in ``spread.let`` il runtime non la risolve) porta
-    il riassunto dell'espansione piu' la legenda dei posizionali."""
+    il riassunto dell'espansione piu' la legenda dei posizionali; un corredo,
+    gli elementi risolti."""
     value = doc.get(path)
+    if exprlang.is_corredo(value):
+        v = espressioni.dichiarato(doc, path)
+        return _md(espressioni.scheda_corredo(v), rng) if v else None
     if not is_compact_env(value) or in_spread_let(path):
         return None
     return _md(f"**Manopola `{name}`** — {compact_summary(value)}\n\n"
                + schema.COMPACT_ENV_DOC, rng)
+
+
+def _hover_corredo_letto(doc: Document, path: KeyPath, line: int,
+                         character: int) -> Optional[types.Hover]:
+    """Hover sul nome di un corredo dentro la stringa di un ``expr:``."""
+    righe = doc.text.split("\n")
+    for m in espressioni.NOME_RE.finditer(righe[line] if line < len(righe) else ""):
+        if m.start() <= character < m.end():
+            v = espressioni.nomi_visti(doc, path).get(m.group())
+            if v is None or not v.corredo or v.livello == espressioni.VOCE:
+                return None
+            return _md(espressioni.scheda_corredo(v), types.Range(
+                start=types.Position(line, m.start()),
+                end=types.Position(line, m.end())))
+    return None
 
 
 def _dotted_engine_path(path: KeyPath) -> Optional[str]:

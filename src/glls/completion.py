@@ -15,12 +15,15 @@ from typing import Any, List, Optional, Tuple
 from lsprotocol import types
 
 from . import engine_info as EI
-from . import schema, yamlpos
+from . import espressioni, schema, yamlpos
 from .merged import axis_slot
 from .model import StudyModel, build
 
 _KEY_RE = re.compile(r"^(\s*)(?:-\s+)?([^\s#][^:#]*?):(\s|$)")
 _ITEM_RE = re.compile(r"^(\s*)-\s")
+
+#: Aprono la lista solo dentro un'espressione: altrove sarebbero rumore.
+EXPR_TRIGGERS = ('"', "'", "[", "(")
 
 _KIND = {
     "keyword": types.CompletionItemKind.Module,
@@ -142,7 +145,13 @@ def complete(
     line: int,
     character: int,
     file_dir: Optional[str] = None,
+    trigger: Optional[str] = None,
 ) -> List[types.CompletionItem]:
+    in_expr = espressioni.cursore(doc.text, line, character)
+    if in_expr is not None:
+        return _complete_expr(in_expr, line, character)
+    if trigger in EXPR_TRIGGERS:
+        return []
     path, mode, key, _prefix = infer_context(doc.text, line, character)
     if mode == "value" and key:
         return (_enumerated_items(doc, m, path + (key,), line)
@@ -151,6 +160,46 @@ def complete(
         return (_enumerated_items(doc, m, path, line)
                 or _complete_item(doc, m, path))
     return _complete_key(doc, m, path, line)
+
+
+def _complete_expr(c: espressioni.Cursore, line: int,
+                   character: int) -> List[types.CompletionItem]:
+    """I nomi che l'espressione sotto il cursore vede. Un corredo si legge per
+    indice, e si propone gia' con le quadre; dentro ``len(`` va nudo, ed e'
+    l'unica cosa che ci sta."""
+    in_len = re.search(r"\blen\(\s*\w*$", c.prima) is not None
+    ha_indice = re.match(r"\w*\s*\[", c.dopo) is not None
+    voce = espressioni.vede_la_voce(c.path)
+    scritto = re.search(r"\w*$", c.prima)
+    inizio = character - len(scritto.group() if scritto else "")
+
+    out = []
+    for v in espressioni.nomi_visti(c.doc, c.path).values():
+        if in_len and not v.corredo:
+            continue
+        indice = v.corredo and not in_len and not ha_indice
+        item = _item(v.nome,
+                     espressioni.scheda_corredo(v)
+                     if v.corredo and v.livello != espressioni.VOCE else "",
+                     types.CompletionItemKind.Variable,
+                     f"{v.nome}[${{1:{'i' if voce else '0'}}}]" if indice else None,
+                     sort="1" if v.corredo else "2")
+        item.detail = espressioni.dettaglio(v)
+        out.append(item)
+    if voce and not in_len:
+        for nome, che in (("i", "indice della voce, da 0"),
+                          ("n", "quante voci genera lo spread")):
+            item = _item(nome, kind=types.CompletionItemKind.Constant, sort="0")
+            item.detail = che
+            out.append(item)
+    for item in out:
+        # il range e' esplicito: per l'editor la parola puo' comprendere le
+        # virgolette che aprono la stringa
+        item.text_edit = types.TextEdit(
+            range=types.Range(types.Position(line, inizio),
+                              types.Position(line, character)),
+            new_text=item.insert_text or item.label)
+    return out
 
 
 def _complete_key(doc: yamlpos.Document, m: StudyModel,

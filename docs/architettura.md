@@ -354,6 +354,18 @@ Tre strati, tutti puri e testabili senza LSP:
   viene da `spread.over` si sa che c'e', non quanto vale: li' un asse enumerato
   tace.
 
+- Le espressioni di uno spread si valutano per le prime 256 voci
+  (`diagnostics.MAX_VOCI`) e un corredo generato oltre 10.000 elementi non si
+  calcola (`generatori.MAX_ELEMENTI`): sono conti da rifare a ogni tasto. Oltre
+  si tace.
+- Di una manopola mossa da `versions:`, `percorso:` o `for_each:` non si provano
+  i valori che prende: gli errori che dipendono da lei non si riportano, nemmeno
+  quando romperebbero ogni combinazione.
+- Il completamento dentro una `expr:` lavora su una riga sola, e vuole che il
+  resto del documento si legga: la riga che si scrive la chiude lui
+  (`espressioni.cursore`), le altre no. Uno scalare a blocco (`expr: >`) resta
+  fuori.
+
 ## Estendere
 
 - **Nuova unita' X**: una entry in `engine_info.X_UNITS` + le lambda in
