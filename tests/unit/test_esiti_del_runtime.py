@@ -504,6 +504,49 @@ def test_il_globale_si_giudica_fuso_con_ogni_entry(testo, codice, riga):
     assert _riga(testo, d).startswith(riga)
 
 
+# --- 8. una banda nel ``let`` di un'espressione di ``spread.let`` (#81) ------
+
+
+def _banda(let, expr="i + q"):
+    return _voci(f'{{v: {{expr: "{expr}", let: {let}}}}}',
+                 "{base.volume: {values: [0, -3]}}", '{pan: {expr: "v"}}')
+
+
+BANDE_VERDI = [
+    _banda("{q: {base: 0, range: 1}}"),
+    _banda("{q: {base: 0, range: 1, seed: 3, distribution: gaussian}, z: 2}",
+           "i * z + q"),
+    _banda("{q: {base: 0}}", "10 / q"),     # quanto vale non si sa
+    _incompleto("{let: {v: {expr: 'i + q', let: {q: {base: 0, range: 1}}}}}",
+                f"{{{OVER}}}", altro=LEGGE_V),
+]
+BANDE_ROSSE = [
+    (_banda("{q: {values: [1, 2]}}"), "expr-let-band",
+     "in 'let' l'unico generatore ammesso e' la banda ('base')."),
+    (_banda("{q: {base: 0, n: 2}}"), "expr-let-band", "dichiara 'n'"),
+    (_banda("{q: {base: 0, foo: 2}}"), "expr-let-band",
+     "chiavi non ammesse ['foo']"),
+    (_banda("{i: {base: 0}}", "i"), "expr-reserved", "['i'] riservati"),
+    (_banda("{q: {base: 0}}", "i + q + z"), "expr", "nome ignoto 'z'"),
+    # solo al primo livello: piu' sotto nessuno la pesca
+    (_banda('{w: {expr: "q", let: {q: {base: 0}}}}', "w"), "expr",
+     "forma non riconosciuta"),
+]
+
+
+@pytest.mark.parametrize("testo", BANDE_VERDI)
+def test_una_banda_nel_let_di_una_manopola_di_voce(testo):
+    assert _diags(testo) == []
+
+
+@pytest.mark.parametrize("testo, codice, atteso", BANDE_ROSSE)
+def test_le_regole_della_banda_valgono_anche_li(testo, codice, atteso):
+    (d,) = _errori(testo)
+    assert d.code == codice and atteso in d.message
+    if codice != "expr":
+        assert d.message.startswith("spread.let['v'] expr")
+
+
 # --- il confronto coi comandi veri -------------------------------------------
 
 
@@ -641,4 +684,16 @@ def test_i_completati_anche_per_il_runtime(testo):
 @serve_il_runtime
 @pytest.mark.parametrize("testo", [t for t, _c, _r in NON_COMPLETATI])
 def test_i_non_completati_anche_per_il_runtime(testo):
+    assert runtime(testo, "stack") is not None
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", [t for t in BANDE_VERDI if "10 / q" not in t])
+def test_le_bande_verdi_anche_per_il_runtime(testo):
+    assert runtime(testo, "stack") is None
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", [t for t, _c, _m in BANDE_ROSSE])
+def test_le_bande_rosse_anche_per_il_runtime(testo):
     assert runtime(testo, "stack") is not None

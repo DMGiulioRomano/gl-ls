@@ -58,7 +58,8 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 - **ogni voce di uno spread**: le expr di `spread.let` e di `over` si valutano
   per `i` da 0 a `n - 1` (fino a 256 voci), e l'errore nomina la prima che rompe:
   `ratio[i]` con piu' voci che elementi e' «voce 3 di 4: indice 2 fuori dal
-  corredo». Se `n` o l'indice li muove `versions:`, `percorso:` o `for_each:`,
+  corredo». Il `let` di queste expr puo' avere bande (un pescaggio per voce). Se
+  `n` o l'indice li muove `versions:`, `percorso:` o `for_each:`,
   si tace. Le manopole di `spread.let` qui sono nomi ignoti: le vedono solo le
   espressioni dello stream generato. E un'espressione ereditata dallo `spread:`
   globale non vede le manopole di gruppo, che il runtime inietta prima della

@@ -2108,44 +2108,56 @@ def _check_spread_let(bag: Bag, doc: Document, spath: KeyPath, spread: Any,
             _check_band(bag, doc, kp, node, f"spread.let['{var}']")
             continue
         if exprlang.is_expr_node(node):
-            _check_voci(bag, _scritto_o_spread(doc, spath, kp), kp + ("expr",),
-                        f"let:{var}", node, n, manopole.in_scope_del_nodo(
-                            doc, spath, scritto.get(var)
-                            if isinstance(scritto, dict) else None))
+            _check_strategy_expr(
+                bag, doc, spath, f"let:{var}", node, n,
+                manopole.in_scope_del_nodo(
+                    doc, spath, scritto.get(var)
+                    if isinstance(scritto, dict) else None),
+                _scritto_o_spread(doc, spath, kp), kp + ("expr",),
+                kp + ("let",))
 
 
 def _check_spread_expr(bag: Bag, doc: Document, spath: KeyPath, oe,
                        n: Optional[int], scope: Manopole) -> None:
-    """Valida la strategy expr di uno spread come il runtime: estrae le
-    bande-let (pescaggi random per-stream) prima del parse, poi valuta
-    l'espressione per ogni voce."""
-    strat = oe.strategy
+    """Valida la strategy expr di un path di ``over``."""
+    expr_kp = _scritto_o_spread(doc, spath, _over_marker_kp(spath, oe, "expr"))
+    _check_strategy_expr(bag, doc, spath, oe.path, oe.strategy, n, scope,
+                         expr_kp, expr_kp, _over_marker_kp(spath, oe, "let"))
+
+
+def _check_strategy_expr(bag: Bag, doc: Document, spath: KeyPath, nome: str,
+                         strat: Dict[str, Any], n: Optional[int],
+                         scope: Manopole, node_kp: KeyPath, expr_kp: KeyPath,
+                         let_kp: KeyPath) -> None:
+    """Una strategy expr, di ``over`` o di ``spread.let`` (``nome`` e' allora
+    ``let:<manopola>``), come il runtime la legge in ``spread._strategy``:
+    estrae le bande-let (pescaggi random per-stream) prima del parse, poi
+    valuta l'espressione per ogni voce."""
+    dove = (f"spread.let['{nome[4:]}']" if nome.startswith("let:")
+            else f"spread.over['{nome}']")
     node = strat
     rand_let: Dict[str, Any] = {}
     let = strat.get("let")
-    let_kp = _over_marker_kp(spath, oe, "let")
     if isinstance(let, dict):
         for var, v in let.items():
             if isinstance(v, dict) and any(k in v for k in GEN_MARKERS):
                 rand_let[var] = v
-                _check_let_band(bag, let_kp, var, v, oe.path)
+                _check_let_band(bag, let_kp, var, v, dove)
         node = {**strat, "let": {k: v for k, v in let.items()
                                  if k not in rand_let}}
 
-    expr_kp = _over_marker_kp(spath, oe, "expr")
     reserved = sorted({"i", "n"} & set(let if isinstance(let, dict) else ()))
-    expr_kp = _scritto_o_spread(doc, spath, expr_kp)
     if reserved:
-        msg = (f"spread.over['{oe.path}'] expr: {reserved} riservati (indice e "
+        msg = (f"{dove} expr: {reserved} riservati (indice e "
                "conteggio degli stream generati) — ridefinirli in 'let' e' errore.")
         # il nome puo' venire da una manopola iniettata: allora il nodo non ha
         # un ``let`` suo su cui dirlo
-        qui = let_kp if doc.entry(doc.written_path(let_kp)) else expr_kp
-        if not (expr_kp == spath and bag.detto(msg)):
+        qui = let_kp if doc.entry(doc.written_path(let_kp)) else node_kp
+        if not (node_kp == spath and bag.detto(msg)):
             bag.add(qui, msg, code="expr-reserved")
         return
     # un pescaggio-banda vale uno scalare, ma non si sa quale
-    _check_voci(bag, expr_kp, expr_kp, oe.path, node, n,
+    _check_voci(bag, node_kp, expr_kp, nome, node, n,
                 scope.con(dict.fromkeys(rand_let, 1.0)))
 
 
@@ -2190,26 +2202,26 @@ def _check_voci(bag: Bag, node_kp: KeyPath, expr_kp: KeyPath, nome: str,
 
 
 def _check_let_band(bag: Bag, kp: KeyPath, var: str, node: Dict[str, Any],
-                    path: str) -> None:
+                    dove: str) -> None:
     """Regole della banda-let (runtime ``spread._let_band``): unico generatore
     ammesso la banda (``base``), senza ``n`` proprio, solo chiavi-banda."""
     markers = sorted(k for k in GEN_MARKERS if k in node)
     if markers != ["base"]:
         bag.add(kp,
-                f"spread.over['{path}'] expr, 'let.{var}' usa {markers} — in "
+                f"{dove} expr, 'let.{var}' usa {markers} — in "
                 "'let' l'unico generatore ammesso e' la banda ('base').",
                 code="expr-let-band")
         return
     if "n" in node:
         bag.add(kp,
-                f"spread.over['{path}'] expr, 'let.{var}' dichiara 'n' — il "
+                f"{dove} expr, 'let.{var}' dichiara 'n' — il "
                 "conteggio e' dello spread, la banda-let pesca un valore per stream.",
                 code="expr-let-band")
         return
     extra = set(node) - _LET_BAND_KEYS
     if extra:
         bag.add(kp,
-                f"spread.over['{path}'] expr, 'let.{var}': chiavi non ammesse "
+                f"{dove} expr, 'let.{var}': chiavi non ammesse "
                 f"{sorted_keys(extra)} (solo {sorted(_LET_BAND_KEYS)}).",
                 code="expr-let-band")
 
