@@ -317,3 +317,43 @@ def test_col_riposo_non_si_dice_niente():
     assert _diags(_versioni(LEGGE, let="{apertura: 1}")) == []
     assert _diags(_versioni('{base: {pan: {expr: "apertura", '
                             'let: {apertura: 0}}}}')) == []
+
+
+# --- 5. ``versions:`` senza un passo -----------------------------------------
+
+
+def _passo(chiavi, extra=""):
+    return (TESTA + extra + "let: {apertura: 1}\n"
+            f"versions: {{{chiavi}}}\nstreams:\n  g: {LEGGE}\n")
+
+
+ASSE = "apertura: {values: [1, 2]}"
+PASSO_ROSSI = [_passo(ASSE), _passo(ASSE + ", chunk: 1"),
+               _passo(ASSE + ", duration: null, onset:")]
+PASSO_VERDI = [
+    _passo(ASSE + ", duration: 8"),
+    _passo(ASSE + ", onset: {values: [0, 5]}"),
+    # la mette ogni combinazione
+    _passo(ASSE, extra="for_each: {versions.duration: [6, 8]}\n"),
+]
+
+
+@pytest.mark.parametrize("testo", PASSO_ROSSI)
+def test_senza_onset_ne_duration_le_versioni_non_si_concatenano(testo):
+    (d,) = _diags(testo)
+    assert (d.severity.name, d.code) == ("Error", "versions-no-step")
+    assert d.message.startswith(
+        "versions: senza 'versions.onset' serve 'versions.duration' come passo "
+        "per concatenare le versioni.")
+    assert _riga(testo, d).startswith("versions:")
+
+
+@pytest.mark.parametrize("testo", PASSO_VERDI)
+def test_un_passo_basta(testo):
+    assert _diags(testo) == []
+
+
+def test_una_duration_fuori_posto_si_dice_una_volta():
+    """Quella top-level offre gia' di spostarsi in ``versions:``."""
+    testo = _passo(ASSE, extra="duration: 8\n")
+    assert [d.code for d in _errori(testo)] == ["top-level-duration"]

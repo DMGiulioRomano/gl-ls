@@ -1550,8 +1550,9 @@ def _check_walk_runaway(bag: Bag, doc: Document, m: StudyModel,
 def _check_versions(bag: Bag, doc: Document, m: StudyModel) -> None:
     """Blocco ``versions:`` (batteria di studi). Le chiavi riservate
     ``onset``/``duration``/``chunk`` non sono variabili del prodotto cartesiano
-    (niente guardia generatore/referenziata). Qui si valida solo ``chunk``:
-    intero ``>= 1`` (raggruppamento diagonale), non bool ne' float."""
+    (niente guardia generatore/referenziata). Qui si valida ``chunk``, intero
+    ``>= 1`` (raggruppamento diagonale), non bool ne' float, e che ci sia un
+    passo: senza ``onset`` lo da' ``duration``."""
     vpath: KeyPath = ("versions",)
     versions = doc.get(vpath)
     if not isinstance(versions, dict):
@@ -1565,6 +1566,19 @@ def _check_versions(bag: Bag, doc: Document, m: StudyModel) -> None:
                     "diagonale delle combinazioni in blocchi consecutivi), non "
                     "un bool ne' un float.",
                     code="versions-chunk", prefer_value=True)
+
+    # vuote valgono assenti, e una combinazione di ``for_each:`` puo' metterle
+    if (set(versions) - set(VERSIONS_RESERVED)
+            and all(versions.get(k) is None and not manopole.scrive_for_each(
+                doc.data, f"versions.{k}") for k in ("onset", "duration"))
+            and not m.has_top_duration):    # quella offre gia' di spostarsi qui
+        bag.add(vpath,
+                "versions: senza 'versions.onset' serve 'versions.duration' "
+                "come passo per concatenare le versioni. Aggiungi 'duration: "
+                "<secondi>' dentro 'versions:', oppure 'onset' per posizionarle "
+                "a mano. La 'base.duration' non vale: e' la durata di uno "
+                "stream, non il passo delle versioni.",
+                code="versions-no-step")
 
     # discriminatore d'asse: ogni chiave non riservata e' un asse ortogonale.
     # Il valore ne sceglie la forma (riconoscimento banda-vs-bundle).
