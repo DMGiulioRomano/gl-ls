@@ -697,6 +697,69 @@ def test_versions_lasciato_vuoto_tace(blocco):
     assert _diags(TESTA + blocco) == []
 
 
+# --- 12. un corredo di gruppo mosso da ``versions:`` (#81) -------------------
+
+
+def _corredi(st, *corredi, altro=""):
+    return _versions(st, *('{let: {r: %s}, base: {pan: {expr: "r[0]"}}}' % c
+                           for c in corredi), altro=altro)
+
+
+ACCORDO, PATTERN = "{list: [5, 6]}", "{list: [5, 6], cycle: true}"
+A_PATTERN = "st: {s1: {r: {list: [1, 2], cycle: true}}}"
+AD_ACCORDO = "st: {s1: {r: {list: [1, 2]}}}"
+CICLO = "for_each: {streams.g0.let.r.cycle: [true]}\n"
+MOSSI = [
+    (_corredi("st: {s1: {r: {list: [1, 2], cycle: true}}, "
+              "s2: {r: {list: [3, 4]}}}", ACCORDO), "un accordo"),
+    (_corredi(AD_ACCORDO, PATTERN), "un pattern (cycle: true)"),
+    (_corredi("r: [1, 2]", ACCORDO), "lo sostituisce con [1, 2]"),
+    # il runtime li guarda per nome, e vince l'ultimo gruppo
+    (_corredi(AD_ACCORDO, ACCORDO, PATTERN), "un pattern (cycle: true)"),
+    (_corredi(A_PATTERN, ACCORDO,
+              altro="for_each: {q: {u: {streams.g0.let.r.list: [1]}, "
+                    "w: {streams.g0.let.r.list: [2]}}}\n"), "un accordo"),
+]
+NON_MOSSI = [
+    _corredi(AD_ACCORDO, ACCORDO),
+    _corredi(A_PATTERN, PATTERN),
+    _corredi(AD_ACCORDO, PATTERN, ACCORDO),
+    # la politica la cambia ogni combinazione
+    _corredi(A_PATTERN, ACCORDO, altro=CICLO),
+    _versions(A_PATTERN, '{base: {pan: {expr: "r[0]"}}}', let=f"{{r: {ACCORDO}}}",
+              altro=CICLO.replace("streams.g0.", "")),
+]
+
+
+@pytest.mark.parametrize("testo, atteso", MOSSI)
+def test_il_tipo_di_un_corredo_di_gruppo_non_si_muove(testo, atteso):
+    (d,) = _errori(testo)
+    assert d.code == "corredo-mosso" and atteso in d.message
+    assert _riga(testo, d).startswith("versions:")
+
+
+@pytest.mark.parametrize("testo", NON_MOSSI)
+def test_il_valore_di_un_corredo_di_gruppo_si_muove(testo):
+    assert _diags(testo) == []
+
+
+def test_la_politica_dello_stato_la_cambia_for_each():
+    testo = _corredi(AD_ACCORDO, PATTERN,
+                     altro="for_each: {versions.st.s1.r.cycle: [true]}\n")
+    assert _errori(testo) == []
+    assert runtime is None or runtime(testo, "versions") is None
+
+
+def test_una_traiettoria_su_un_corredo_di_gruppo():
+    testo = _percorso('{let: {r: {list: [5]}}, base: {pan: {expr: "r[0]"}}}',
+                      chiavi=CAMMINA + ", r: 3")
+    (d,) = _errori(testo)
+    assert d.code == "corredo-mosso"
+    assert _riga(testo, d).startswith("percorso:")
+    assert runtime is None or "e' dichiarato come corredo" in runtime(
+        testo, "stack")
+
+
 # --- il confronto coi comandi veri -------------------------------------------
 
 
@@ -889,3 +952,16 @@ def test_senza_assi_solo_versions_si_ferma(testo):
 def test_con_un_asse_anche_per_il_runtime(testo):
     for comando in _comandi(testo):
         assert runtime(testo, comando) is None
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo, atteso", MOSSI)
+def test_i_mossi_anche_per_il_runtime(testo, atteso):
+    for comando in _comandi(testo):
+        assert atteso in runtime(testo, comando)
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", NON_MOSSI)
+def test_i_non_mossi_anche_per_il_runtime(testo):
+    assert [runtime(testo, c) for c in _comandi(testo)] == [None, None]

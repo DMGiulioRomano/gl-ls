@@ -4507,12 +4507,20 @@ def _check_corredi_mossi(bag: Bag, doc: Document) -> None:
     stessa politica di ``cycle``: altrimenti la validita' dello studio
     cambierebbe da una versione all'altra, e un fuori range comparirebbe solo
     in alcune combinazioni del prodotto cartesiano.
+
+    Contano i corredi di documento e quelli di gruppo, per nome: fra due gruppi
+    che ne dichiarano uno omonimo vince l'ultimo
+    (``document_let._declared_corredi``).
     """
-    dichiarati = {
-        nome: val
-        for nome, val in (doc.get(("let",)) or {}).items()
-        if exprlang.is_corredo(val)
-    } if isinstance(doc.get(("let",)), dict) else {}
+    dichiarati: Dict[Any, Any] = {}
+    for kp in [("let",)] + [("streams", s, "let") for s, _c in _streams_items(doc)]:
+        blocco = doc.get(kp)
+        for nome, val in blocco.items() if isinstance(blocco, dict) else ():
+            if manopole.scrive_for_each(doc.data, ".".join(
+                    map(str, kp + (nome, exprlang.CYCLE_KEY)))):
+                dichiarati.pop(nome, None)      # tipo e politica: non si sa
+            elif exprlang.is_corredo(val):
+                dichiarati[nome] = val
     if not dichiarati:
         return
     _walk_versions(bag, doc.get(("versions",)), dichiarati, ("versions",))
@@ -4536,7 +4544,9 @@ def _walk_versions(bag: Bag, nodo: Any, dichiarati: Dict[str, Any],
             continue
         qui = kp + (nome,)
         if nome in dichiarati:
-            _check_sostituzione(bag, nome, dichiarati[nome], val, qui)
+            if not manopole.scrive_for_each(bag.doc.data, ".".join(
+                    map(str, qui + (exprlang.CYCLE_KEY,)))):
+                _check_sostituzione(bag, nome, dichiarati[nome], val, qui)
             continue
         _walk_versions(bag, val, dichiarati, qui)
 

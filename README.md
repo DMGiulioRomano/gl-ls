@@ -68,7 +68,8 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   quel che non va sta sullo stream che lo eredita;
 - **corredi** (`{list: [...]}`): dichiarazione malformata o nel blocco sbagliato,
   `spread.over` compreso, `len` di cio' che non e' un corredo, elementi che lo
-  spread non legge (warning), tipo o `cycle` cambiati da `versions:`. L'errore
+  spread non legge (warning), tipo o `cycle` cambiati da `versions:`, a un
+  corredo di documento o di gruppo. L'errore
   sta sulla dichiarazione: chi usa un corredo gia' segnalato non ne aggiunge;
 - **manopole `let:`** a tre livelli (documento / gruppo `streams.*` / voce
   `spread.let`): ombreggiamento fra i livelli vietato, manopola non
