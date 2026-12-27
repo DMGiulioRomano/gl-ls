@@ -16,7 +16,8 @@ import pytest
 import yaml
 from lsprotocol import converters, types
 
-from glls import actions, completion, diagnostics, exprlang, model, yamlpos
+from glls import (actions, completion, convert, diagnostics, exprlang, hover,
+                  inlay, lens, model, yamlpos)
 
 NOMI = ["1", "1.5", "on", "null", "2020-01-02"]
 
@@ -305,6 +306,77 @@ def test_ogni_mapping_del_documento(sezione, chiave):
             diags = _diags(_con(path, chiave, valore))
             json.dumps(converter.unstructure(diags))
             assert any("'basee'" in d.message for d in diags), (path, valore)
+
+
+# --- valori che non sono nomi, o non sono finiti -----------------------------
+
+
+@pytest.mark.parametrize("voce", ["[]", "{}", "[density]", "{list: []}"])
+@pytest.mark.parametrize("orders", ["", "  orders: [1]\n"])
+def test_una_lista_al_posto_di_un_asse_in_orderings(voce, orders):
+    """``[density, []]`` e' anche ``[density, [pan]]`` scritto a meta'."""
+    testo = (TESTA + ASSI + "sweep:\n" + orders
+             + f"  orderings:\n    - [density, {voce}]\n")
+    diags = _diags(testo)
+    assert any("'basee'" in d.message for d in diags)
+    (d,) = [d for d in diags if d.code == "unknown-axis"]
+    assert _riga(testo, d).strip() == f"- [density, {voce}]"
+
+
+@pytest.mark.parametrize("ramp", [
+    "{start: .inf, stop: 1, step: 1}", "{start: 0, stop: -.inf, step: 1}",
+    "{start: .nan, stop: 1, step: 1}", "{start: -1.0e+308, stop: 1.0e+308, step: 1}",
+    "{start: 0, stop: 1.0e+308, step: 1.0e-308}",
+])
+def test_un_ramp_che_non_si_conta(ramp):
+    asse = f"axes: {{density: {{baseline: 5, ramp: {ramp}}}}}\n"
+    entry = f"streams: {{g: {{spread: {{over: {{base.pan: {{ramp: {ramp}}}}}}}}}}}\n"
+    for corpo in (asse, ASSI + entry):
+        assert any("'basee'" in d.message for d in _diags(TESTA + corpo))
+
+
+def _numeri(nodo, qui=()):
+    figli = (nodo.items() if isinstance(nodo, dict)
+             else enumerate(nodo) if isinstance(nodo, list) else ())
+    for k, v in figli:
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            yield qui + (k,)
+        else:
+            yield from _numeri(v, qui + (k,))
+
+
+@pytest.mark.parametrize("valore", [".inf", "-.inf", ".nan", "1.0e+308"])
+def test_un_numero_non_finito_non_ferma_l_editor(valore):
+    """Al posto di ogni numero del documento: diagnostica, hint, lenti, hover e
+    azioni rispondono lo stesso."""
+    for path in _numeri(RICCO):
+        d = copy.deepcopy(RICCO)
+        nodo = d
+        for k in path[:-1]:
+            nodo = nodo[k]
+        nodo[path[-1]] = yaml.safe_load(valore)
+        testo = yaml.safe_dump(d, sort_keys=False, default_flow_style=None,
+                               width=10 ** 5)
+        doc = yamlpos.parse(testo)
+        m = model.build(doc)
+        righe = testo.split("\n")
+        diags = diagnostics.collect(doc, m)
+        assert path == ("basee",) or any("'basee'" in x.message for x in diags)
+        inlay.hints(doc, m, 0, len(righe))
+        lens.lenses(doc, m)
+        for i, riga in enumerate(righe):
+            if valore not in riga:
+                continue
+            for j in range(0, len(riga), 12):
+                hover.hover(doc, m, i, j)
+            qui = types.Position(i, 2)
+            actions.unit_actions(doc, m, "file:///x.yml", types.Range(qui, qui))
+
+
+@pytest.mark.parametrize("valore, testo", [
+    (float("inf"), ".inf"), (float("-inf"), "-.inf"), (float("nan"), ".nan")])
+def test_un_numero_non_finito_si_scrive_come_in_yaml(valore, testo):
+    assert convert.fmt_num(valore) == testo
 
 
 # --- il completamento -------------------------------------------------------

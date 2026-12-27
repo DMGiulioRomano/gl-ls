@@ -20,7 +20,8 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 - chiavi sconosciute con suggerimento ("Forse intendevi `values`?") e quick fix;
 - generatori Y mutuamente esclusivi (`values` | `ramp` | banda);
 - **n-ownership** nelle due direzioni (banda senza `n` senza camminata-X;
-  camminata-X con Y che enumera);
+  camminata-X con una Y che conta i suoi valori: `values`, `ramp` o banda con
+  `n`), sul documento fuso di ogni stream;
 - bounds engine su `baseline`, `values` e sugli envelope di `base.*`
   (density da 0.01 in su, volume [-120, 24], ...), compreso il floor di
   `grain.duration` a **1 campione** (`1/output_sr`), quello dell'engine —
@@ -58,7 +59,10 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   per `i` da 0 a `n - 1` (fino a 256 voci), e l'errore nomina la prima che rompe:
   `ratio[i]` con piu' voci che elementi e' «voce 3 di 4: indice 2 fuori dal
   corredo». Se `n` o l'indice li muove `versions:`, `percorso:` o `for_each:`,
-  si tace;
+  si tace. Le manopole di `spread.let` qui sono nomi ignoti: le vedono solo le
+  espressioni dello stream generato. E un'espressione ereditata dallo `spread:`
+  globale non vede le manopole di gruppo, che il runtime inietta prima della
+  fusione: se ha un omonimo nel suo `let`, usa quello;
 - **corredi** (`{list: [...]}`): dichiarazione malformata o nel blocco sbagliato,
   `spread.over` compreso, `len` di cio' che non e' un corredo, elementi che lo
   spread non legge (warning), tipo o `cycle` cambiati da `versions:`. L'errore
@@ -90,7 +94,11 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   se il primo punto non supera il bordo della zona precedente, l'engine trasla
   di `DISCONTINUITY_OFFSET` in silenzio e gl-ls avvisa;
 - **`versions:` ad assi ortogonali**: discriminatore Forma 1 (manopole
-  co-varianti) / Forma 2 (stati nominati) e segnalazione degli assi misti;
+  co-varianti) / Forma 2 (stati nominati) e segnalazione degli assi misti. Una
+  variabile senza valore a riposo in `let:` e' un **warning**: `versions` genera,
+  `stack` si ferma. Dove si ferma anche `versions` (dentro `spread:`, nel `let:`
+  di documento, uno stato che non la fornisce) resta un errore. Senza
+  `duration` ne' `onset` le versioni non hanno un passo, ed e' un errore;
 - **`for_each:`** (una cartella per combinazione, label `k=v__k=v`): la forma
   di un asse la dice il valore, nessun nome e' riservato. Una lista o un
   generatore e' una **manopola singola**, e la chiave e' un path puntato dentro

@@ -29,6 +29,8 @@ def fmt_num(x: Any) -> str:
     if isinstance(x, int):
         return str(x)
     r = round(float(x), 9)
+    if not math.isfinite(r):
+        return ".nan" if r != r else ".inf" if r > 0 else "-.inf"
     if r == int(r) and abs(r) < 1e15:
         return str(int(r))
     s = repr(r)

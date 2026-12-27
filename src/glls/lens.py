@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import math
 from typing import Any, List, Optional
 
 from lsprotocol import types
@@ -113,4 +114,5 @@ def _walk_estimate(duration: Optional[float], cfg: dict, unit: str) -> Optional[
             "bpm": lambda v: 60.0 / v}.get(unit, lambda v: 1.0 / v)(mean)
     if step <= 0:
         return None
-    return int(duration / step)
+    stima = duration / step
+    return int(stima) if math.isfinite(stima) else None

@@ -109,6 +109,9 @@ class Bag:
         self.items: List[types.Diagnostic] = []
         self._error_paths: List[KeyPath] = []
 
+    def detto(self, message: str) -> bool:
+        return any(d.message == message for d in self.items)
+
     def has_error_at(self, path: KeyPath, root: KeyPath) -> bool:
         """Dentro il valore ``root`` c'e' gia' un errore su ``path``, su cio' che
         lo contiene o su cio' che contiene. Quelli di ``_NOT_ABOUT_FORM`` non
@@ -165,14 +168,14 @@ def collect(doc: Document, m: StudyModel) -> List[types.Diagnostic]:
     _check_sections(bag, doc, m)
     _check_root(bag, doc, m)
     _check_axes(bag, doc, m)
-    _check_enumerated_axes(bag, doc, m)
+    _check_merged_axes(bag, doc, m)
     _check_sweep(bag, doc, m, ("sweep",))
     _check_stack(bag, doc, m, ())
     _check_versions(bag, doc, m)
     _check_for_each(bag, doc, m)
     _check_gain_compensation(bag, doc, m)
-    _check_streams(bag, doc, m)
     _check_global_spread(bag, doc, m)
+    _check_streams(bag, doc, m)
     _check_engine_block(bag, doc, m, ("base",))
     _check_axes_exclusive(bag, doc, m)
     _check_loop_unit(bag, doc)
@@ -724,7 +727,7 @@ def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
                     code="no-generator")
 
         # un dominio enumerato ha regole sue, lette sul documento fuso per
-        # stream (``_check_enumerated_axes``): qui generatore, slot e bounds
+        # stream (``_check_merged_axes``): qui generatore, slot e bounds
         # parlerebbero di numeri
         enum = EI.enumerated_domain(cfg.get("path", name))
         walk = m.walk_for(name)
@@ -749,12 +752,6 @@ def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
                         + who,
                         code="n-ownership",
                         data={"fix": {"kind": "add-n", "path": list(apath)}})
-        elif markers and walk is not None:
-            bag.add(("stack", name),
-                    f"Asse '{name}': la camminata-X possiede n, ma il generatore Y "
-                    f"'{markers[0]}' enumera i valori. Usa la banda senza 'n' su "
-                    f"axes.{name}, oppure togli la camminata (stack.{name}).",
-                    code="n-ownership")
 
         if markers == ["ramp"] and enum is None:
             _check_ramp(bag, apath + ("ramp",), cfg.get("ramp"), f"Asse '{name}'",
@@ -832,8 +829,9 @@ class _Finding:
     prefer_value: bool = False
 
 
-def _check_enumerated_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
-    """Gli assi che elencano i propri valori (``EI.enumerated_domain``).
+def _check_merged_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
+    """Le regole che incrociano ``axes:`` e gli altri blocchi: gli assi che
+    elencano i propri valori (``EI.enumerated_domain``), e chi possiede ``n``.
 
     Nel runtime le regole stanno in tre posti — ``study_spec`` (dominio,
     generatore, ``step``), ``envelope_sweep`` e ``stack`` (dove un nome non si
@@ -845,7 +843,7 @@ def _check_enumerated_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
     found: Dict[Tuple[KeyPath, str, str], Tuple[_Finding, List[str]]] = {}
     views = stream_views(doc, m)
     for view in views:
-        for f in _enumerated_findings(view):
+        for f in (*_enumerated_findings(view), *_walk_and_count(view)):
             _f, who = found.setdefault((f.path, f.code, f.message), (f, []))
             who.append(str(view.stream))
     for f, who in found.values():
@@ -883,6 +881,46 @@ def _enumerated_findings(view: StreamView) -> Iterator[_Finding]:
             continue
         if dom.kind == "categorical":
             yield from _categorical_moved(view, name, cfg, axes)
+
+
+def _walk_and_count(view: StreamView) -> Iterator[_Finding]:
+    """La camminata-X possiede ``n``: un asse che conta i suoi valori, perche'
+    li enumera o perche' e' una banda con ``n``, non puo' averla.
+
+    Il rilievo va sulla camminata, o su cio' che la entry ci ha messo di suo se
+    il documento da solo reggeva."""
+    axes = view.data.get("axes")
+    for name, cfg in axes.items() if isinstance(axes, dict) else ():
+        conta = _conta(view.data, name)
+        if (conta is None or name in AXES_RESERVED
+                or EI.enumerated_domain(cfg.get("path", name)) is not None):
+            continue
+        dove: KeyPath = ("stack", name)
+        if _conta(view.doc.data, name) is None:
+            dove = (view.origin.get(("axes", name, conta))
+                    or view.origin.get(("stack", name, "base"))
+                    or view.anchor(dove))
+        gen = "band" if conta == "n" else conta
+        yield _Finding(
+            dove,
+            f"Asse '{name}': la camminata-X 'base' possiede n, ma il "
+            f"generatore Y '{gen}' enumera i valori. Usa la banda senza 'n' su "
+            f"axes.{name}, oppure togli la camminata-X (stack.{name}).",
+            "n-ownership")
+
+
+def _conta(data: Dict[str, Any], name: Any) -> Optional[str]:
+    """La chiave con cui l'asse ``name`` conta i suoi valori, se in ``data`` ha
+    anche la camminata-X."""
+    axes, stack = data.get("axes"), data.get("stack")
+    cfg = axes.get(name) if isinstance(axes, dict) else None
+    walk = stack.get(name) if isinstance(stack, dict) else None
+    if not (isinstance(cfg, dict) and isinstance(walk, dict) and "base" in walk):
+        return None
+    for k in ("values", "ramp"):
+        if k in cfg:
+            return k
+    return "n" if "base" in cfg and "n" in cfg else None
 
 
 def _enumerated_values(view: StreamView, name: str, cfg: Dict[str, Any],
@@ -1301,6 +1339,13 @@ def _check_sweep(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath) -> None
                         code="ordering-min-axes", prefer_value=True)
             seen: set = set()
             for j, ax in enumerate(ordering):
+                if isinstance(ax, (list, dict)):
+                    # anche ``[density, [pan]]`` scritto a meta'
+                    bag.add(spath + ("orderings", i, j),
+                            f"orderings: asse sconosciuto {ax!r} (dichiarati: "
+                            f"{sorted_keys(names)}).",
+                            code="unknown-axis", prefer_value=True)
+                    continue
                 if names and ax not in names:
                     sug = _suggest(str(ax), sorted_keys(names))
                     extra = f" Forse '{sug}'?" if sug else ""
@@ -1324,7 +1369,8 @@ def _check_sweep(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath) -> None
                      and any(isinstance(o, list) and o for o in orderings))
     if isinstance(orders, list) and has_orderings:
         decl = list(m.axes)
-        ordering_seqs = {tuple(o) for o in orderings if isinstance(o, list)}
+        ordering_seqs = {tuple(o) for o in orderings if isinstance(o, list)
+                         and not any(isinstance(ax, (list, dict)) for ax in o)}
         auto_seqs = {
             combo
             for o in orders
@@ -1501,8 +1547,9 @@ def _check_walk_runaway(bag: Bag, doc: Document, m: StudyModel,
         return
     est = duration / step
     if est > MAX_WALK_POINTS:
+        quanti = int(est) if math.isfinite(est) else "infiniti"
         bag.add(epath + ("base",),
-                f"stack.{name}: ~{int(est)} breakpoint stimati (> {MAX_WALK_POINTS}) "
+                f"stack.{name}: ~{quanti} breakpoint stimati (> {MAX_WALK_POINTS}) "
                 f"su duration={duration:g}s — il walk andrebbe in errore "
                 "anti-runaway.",
                 types.DiagnosticSeverity.Warning, code="walk-runaway",
@@ -1512,8 +1559,9 @@ def _check_walk_runaway(bag: Bag, doc: Document, m: StudyModel,
 def _check_versions(bag: Bag, doc: Document, m: StudyModel) -> None:
     """Blocco ``versions:`` (batteria di studi). Le chiavi riservate
     ``onset``/``duration``/``chunk`` non sono variabili del prodotto cartesiano
-    (niente guardia generatore/referenziata). Qui si valida solo ``chunk``:
-    intero ``>= 1`` (raggruppamento diagonale), non bool ne' float."""
+    (niente guardia generatore/referenziata). Qui si valida ``chunk``, intero
+    ``>= 1`` (raggruppamento diagonale), non bool ne' float, e che ci sia un
+    passo: senza ``onset`` lo da' ``duration``."""
     vpath: KeyPath = ("versions",)
     versions = doc.get(vpath)
     if not isinstance(versions, dict):
@@ -1527,6 +1575,19 @@ def _check_versions(bag: Bag, doc: Document, m: StudyModel) -> None:
                     "diagonale delle combinazioni in blocchi consecutivi), non "
                     "un bool ne' un float.",
                     code="versions-chunk", prefer_value=True)
+
+    # vuote valgono assenti, e una combinazione di ``for_each:`` puo' metterle
+    if (set(versions) - set(VERSIONS_RESERVED)
+            and all(versions.get(k) is None and not manopole.scrive_for_each(
+                doc.data, f"versions.{k}") for k in ("onset", "duration"))
+            and not m.has_top_duration):    # quella offre gia' di spostarsi qui
+        bag.add(vpath,
+                "versions: senza 'versions.onset' serve 'versions.duration' "
+                "come passo per concatenare le versioni. Aggiungi 'duration: "
+                "<secondi>' dentro 'versions:', oppure 'onset' per posizionarle "
+                "a mano. La 'base.duration' non vale: e' la durata di uno "
+                "stream, non il passo delle versioni.",
+                code="versions-no-step")
 
     # discriminatore d'asse: ogni chiave non riservata e' un asse ortogonale.
     # Il valore ne sceglie la forma (riconoscimento banda-vs-bundle).
@@ -1579,6 +1640,28 @@ def _versions_axis_form(val: Any):
     if seq:
         return "form1", seq, bundle
     return "empty", seq, bundle
+
+
+def _versions_supplied(doc: Document, m: StudyModel) -> Dict[Any, Any]:
+    """I nomi che ``versions:`` fornisce in ogni sua combinazione, con un
+    segnaposto: di un asse a stati, solo quelli di tutti gli stati. Senza
+    ``stack:`` il comando non parte, e non fornisce niente."""
+    versions = doc.get(("versions",))
+    if not isinstance(versions, dict) or not m.has_stack:
+        return {}
+    out: Dict[Any, Any] = {}
+    for name, val in versions.items():
+        if name in VERSIONS_RESERVED or not isinstance(val, (dict, list)):
+            continue
+        form, seq, bundle = _versions_axis_form(val)
+        if form == "single":
+            out[name] = 1.0
+        elif form == "form1":
+            out.update(dict.fromkeys(seq, 1.0))
+        elif form == "form2":
+            out.update((k, manopole.finto(v)) for k, v in val[bundle[0]].items()
+                       if all(k in val[state] for state in bundle))
+    return out
 
 
 def _check_gain_compensation(bag: Bag, doc: Document, m: StudyModel) -> None:
@@ -1672,9 +1755,12 @@ def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
     if not isinstance(spread, dict):
         return
     raw_n = spread.get("n")
-    fuori = manopole.in_scope_dello_spread(doc, spath)
-    n_noto = _n_noto(doc, spath, raw_n, fuori)
-    n_decl = _check_spread_n(bag, spath, raw_n, fuori)
+    scritto = doc.get(spath)
+    scritto = scritto if isinstance(scritto, dict) else {}
+    visto = manopole.spread_iniettato(doc, spath)
+    fuori_n = manopole.in_scope_del_nodo(doc, spath, scritto.get("n"))
+    n_noto = _n_noto(doc, spath, raw_n, fuori_n)
+    n_decl = _check_spread_n(bag, spath, visto.get("n"), fuori_n)
     if not n_noto:
         n_decl = None       # quello a riposo non e' il conteggio che gira
     # forma annidata ``over: {...}`` + chiavi dotted ``over.<path>`` al primo
@@ -1687,7 +1773,7 @@ def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
 
     entries = expand_over_items(items)
     owned: List[Tuple[str, int]] = []
-    expr_entries: List[Any] = []
+    expr_entries: List[str] = []
     senza_n = raw_n is None
     for oe in entries.values():
         _check_over_path(bag, m, _over_entry_kp(spath, oe), oe.path)
@@ -1732,7 +1818,7 @@ def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
             if isinstance(nn, int) and not isinstance(nn, bool):
                 owned.append((oe.path, nn))
         elif mk == "expr":
-            expr_entries.append(oe)
+            expr_entries.append(oe.path)
 
     # il gate esiste solo se l'Env di 'n' regge: con un picco malformato il
     # runtime si ferma prima, in _resolve_n, e non arriva mai a scriverlo
@@ -1748,12 +1834,15 @@ def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
     # vale e' della entry che lo eredita.
     n_eff = (next(iter(counts)) if len(counts) == 1 and require_n
              and (n_decl is not None or raw_n is None or not n_noto) else None)
-    # le manopole di voce: il runtime le inietta nello stream generato, e qui
-    # restano nomi noti senza un valore
-    scope = manopole.con_voci(fuori, spread)
-    for oe in expr_entries:
-        _check_spread_expr(bag, doc, spath, oe, n_eff, scope)
-    _check_spread_let(bag, doc, spath, spread, n_eff, scope)
+    # le manopole di voce qui non si vedono: il runtime le inietta nello stream
+    # generato, dopo aver valutato lo spread
+    visti = expand_over_items(over_items(visto))
+    scritti = expand_over_items(over_items(scritto))
+    for path in expr_entries:
+        qui = scritti[path].strategy if path in scritti else None
+        _check_spread_expr(bag, doc, spath, visti[path], n_eff,
+                           manopole.in_scope_del_nodo(doc, spath, qui))
+    _check_spread_let(bag, doc, spath, visto, n_eff, scritto.get("let"))
 
     if len(counts) > 1:
         det = ", ".join(f"{p}: {c}" for p, c in owned)
@@ -1815,6 +1904,7 @@ def _check_spread_n(bag: Bag, spath: KeyPath, raw_n: Any,
     si calcola non esistono ancora. Inietta invece le manopole di **documento e
     di gruppo**: ``n: {expr: "k"}`` con ``k`` nel ``let:`` funziona, ed e' la
     forma con cui ``n: {expr: "len(ratio)"}`` lega la popolazione a un corredo.
+    ``raw_n`` le ha gia' nel suo ``let`` (``manopole.spread_iniettato``).
     """
     if raw_n is None:
         return None
@@ -1822,15 +1912,15 @@ def _check_spread_n(bag: Bag, spath: KeyPath, raw_n: Any,
         return _check_spread_n_env(bag, spath, raw_n)
     if exprlang.is_expr_node(raw_n):
         try:
-            text, let = exprlang.parse_expr_node(
-                exprlang.inject(raw_n, fuori.valori))
+            text, let = exprlang.parse_expr_node(raw_n)
         except ValueError as e:
             bag.add(spath + ("n",), str(e), code="expr", prefer_value=True)
             return None
         try:
             out = exprlang.eval_expr(text, {**fuori.valori, **let})
         except ValueError as e:
-            if fuori.crede(e, let):
+            ereditato = bag.doc.get(spath + ("n",)) is None
+            if fuori.crede(e, let) and not (ereditato and bag.detto(str(e))):
                 bag.add(spath + ("n",), str(e), code="expr", prefer_value=True)
             return None
         if not fuori.note(manopole.nomi_usati(raw_n)):
@@ -1939,10 +2029,11 @@ _LET_BAND_KEYS = frozenset({"base", "range", "seed", "distribution", "drift"})
 
 
 def _check_spread_let(bag: Bag, doc: Document, spath: KeyPath, spread: Any,
-                      n: Optional[int], scope: Manopole) -> None:
+                      n: Optional[int], scritto: Any) -> None:
     """Manopole di voce ``spread.let``: solo ``expr`` (con ``i``/``n``) e banda
     (``base``); ``values``/``ramp`` sono errore (conteggio ridondante con
-    ``over``). Le expr si valutano per ogni voce, con le manopole in scope."""
+    ``over``). Le expr si valutano per ogni voce, con le manopole in scope.
+    ``scritto`` e' il ``let`` della entry, senza quello del globale."""
     voice = spread.get("let") if isinstance(spread, dict) else None
     if not isinstance(voice, dict):
         return
@@ -1963,7 +2054,9 @@ def _check_spread_let(bag: Bag, doc: Document, spath: KeyPath, spread: Any,
             continue
         if exprlang.is_expr_node(node):
             _check_voci(bag, _scritto_o_spread(doc, spath, kp), kp + ("expr",),
-                        f"let:{var}", node, n, scope)
+                        f"let:{var}", node, n, manopole.in_scope_del_nodo(
+                            doc, spath, scritto.get(var)
+                            if isinstance(scritto, dict) else None))
 
 
 def _check_spread_expr(bag: Bag, doc: Document, spath: KeyPath, oe,
@@ -1986,14 +2079,17 @@ def _check_spread_expr(bag: Bag, doc: Document, spath: KeyPath, oe,
 
     expr_kp = _over_marker_kp(spath, oe, "expr")
     reserved = sorted({"i", "n"} & set(let if isinstance(let, dict) else ()))
+    expr_kp = _scritto_o_spread(doc, spath, expr_kp)
     if reserved:
-        bag.add(let_kp,
-                f"spread.over['{oe.path}'] expr: {reserved} riservati (indice e "
-                "conteggio degli stream generati) — ridefinirli in 'let' e' errore.",
-                code="expr-reserved")
+        msg = (f"spread.over['{oe.path}'] expr: {reserved} riservati (indice e "
+               "conteggio degli stream generati) — ridefinirli in 'let' e' errore.")
+        # il nome puo' venire da una manopola iniettata: allora il nodo non ha
+        # un ``let`` suo su cui dirlo
+        qui = let_kp if doc.entry(doc.written_path(let_kp)) else expr_kp
+        if not (expr_kp == spath and bag.detto(msg)):
+            bag.add(qui, msg, code="expr-reserved")
         return
     # un pescaggio-banda vale uno scalare, ma non si sa quale
-    expr_kp = _scritto_o_spread(doc, spath, expr_kp)
     _check_voci(bag, expr_kp, expr_kp, oe.path, node, n,
                 scope.con(dict.fromkeys(rand_let, 1.0)))
 
@@ -2010,9 +2106,11 @@ def _check_voci(bag: Bag, node_kp: KeyPath, expr_kp: KeyPath, nome: str,
     ``spread._strategy_values``: si ferma alla prima che rompe, e la nomina.
 
     Con ``n`` ignoto resta la voce 0, che c'e' sempre. Un errore che dipende da
-    un nome di cui non si sa il valore non si riporta."""
+    un nome di cui non si sa il valore non si riporta, e uno ereditato dal
+    globale nemmeno, se sta gia' la'. ``node`` ha gia' le manopole nei ``let``
+    (``manopole.spread_iniettato``)."""
     try:
-        text, let = exprlang.parse_expr_node(exprlang.inject(node, scope.valori))
+        text, let = exprlang.parse_expr_node(node)
     except ValueError as e:
         bag.add(node_kp, str(e), code="expr", prefer_value=True)
         return
@@ -2028,6 +2126,8 @@ def _check_voci(bag: Bag, node_kp: KeyPath, expr_kp: KeyPath, nome: str,
                 return      # la guardia e' nostra: il runtime calcola
             if not scope.crede(e, let):
                 continue
+            if node_kp[2:] == ("spread",) and bag.detto(str(e)):
+                return
             voce = f"spread: {nome}, voce {i + 1} di {n}: " if n else ""
             bag.add(expr_kp if bag.doc.entry(bag.doc.written_path(expr_kp))
                     else node_kp, voce + str(e), code="expr", prefer_value=True)
@@ -4051,7 +4151,23 @@ def _check_compact_knob(bag: Bag, path: KeyPath, spec: Any, label: str) -> None:
 # Nodi-expr: stessa diagnostica del runtime
 
 
+def _reads_versions(doc: Document, p: KeyPath) -> bool:
+    """Il nodo a ``p``, fuori da ``spread:``, si valuta dopo che ``versions:``
+    ha messo i suoi valori.
+
+    Non il ``let:`` di documento, che si risolve al load. E nemmeno quello di
+    gruppo se c'e' una entry-spread: il comando scrive prima gli stream espansi
+    del documento a riposo, e per farlo risolve i gruppi
+    (``granstudies.__main__._write_expanded_streams``)."""
+    if p[0] in ("let", "versions", "percorso", "for_each"):
+        return False
+    return not (p[0] == "streams" and p[2:3] == ("let",)
+                and any("spread" in cfg for _n, cfg in _streams_items(doc)))
+
+
 def _check_expr_nodes(bag: Bag, doc: Document, m: StudyModel) -> None:
+    supplied = _versions_supplied(doc, m)
+    told: set = set()
     for entry in list(doc.iter_entries()):
         if entry.kind != "mapping":
             continue
@@ -4101,11 +4217,35 @@ def _check_expr_nodes(bag: Bag, doc: Document, m: StudyModel) -> None:
             continue
         # le manopole di documento/gruppo in scope entrano nella valutazione,
         # cosi' un riferimento a una manopola di ``let:`` non e' un 'nome ignoto'
+        senza_riposo: List[str] = []
         try:
-            exprlang.eval_expr(text, {**scope.valori, **let})
+            try:
+                exprlang.eval_expr(text, {**scope.valori, **let})
+            except exprlang.NomeIgnoto as e:
+                if e.nome not in supplied or not _reads_versions(doc, p):
+                    raise
+                # un valore ce l'ha in ogni versione, e qui non si sa quale
+                fornite = {k: v for k, v in supplied.items()
+                           if k not in scope.valori}
+                usate = manopole.nomi_usati(value) - set(let) | {e.nome}
+                senza_riposo = sorted(usate & set(fornite))
+                scope = scope.con(fornite)
+                exprlang.eval_expr(text, {**scope.valori, **let})
         except ValueError as e:
             if scope.crede(e, let):
                 bag.add(p + ("expr",), str(e), code="expr", prefer_value=True)
+                continue
+        for nome in senza_riposo:
+            if nome in told:
+                continue
+            told.add(nome)
+            bag.add(p + ("expr",),
+                    f"'{nome}' non ha un valore a riposo: 'versions' "
+                    "funziona, perche' ogni versione ne mette uno; 'stack' "
+                    "legge il documento a riposo e si ferma («nome ignoto»). "
+                    f"Dichiaralo in 'let:', es. 'let: {{{nome}: ...}}'.",
+                    types.DiagnosticSeverity.Warning, code="versions-no-rest",
+                    prefer_value=True)
 
 
 # ---------------------------------------------------------------------------
@@ -4298,7 +4438,8 @@ def _check_corredi_consumo(bag: Bag, doc: Document) -> None:
                     if exprlang.is_corredo(v) and k not in scope.finte}
         if not visibili or not _n_noto(doc, spath, spread.get("n"), scope):
             continue
-        n = _check_spread_n(Bag(doc), spath, spread.get("n"), scope)
+        n = _check_spread_n(Bag(doc), spath, exprlang.inject(
+            spread.get("n"), scope.valori), scope)
         if n is None:
             continue
         for var, corredo in visibili.items():

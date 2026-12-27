@@ -1702,11 +1702,12 @@ def test_spread_let_ramp_rejected():
 def test_spread_let_expr_clean():
     text = BASE + """streams:
   fan:
+    base: {pan: {expr: "v * 10"}}
     spread:
       n: 3
       over:
         base.onset:
-          expr: "i * v"
+          expr: "i"
       let:
         v: {expr: "i * 0.1"}
 """
@@ -1716,11 +1717,12 @@ def test_spread_let_expr_clean():
 def test_spread_let_band_clean():
     text = BASE + """streams:
   fan:
+    base: {pan: {expr: "v * 10"}}
     spread:
       n: 3
       over:
         base.onset:
-          expr: "i * v"
+          expr: "i"
       let:
         v: {base: 1, range: 2}
 """

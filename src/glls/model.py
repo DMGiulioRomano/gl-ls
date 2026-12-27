@@ -667,8 +667,8 @@ def ramp_count(cfg: Dict[str, Any]) -> Optional[int]:
     s0, s1, st = _num(start), _num(stop), _num(step)
     if s0 is None or s1 is None or st is None or st <= 0:
         return None
-    span = abs(s1 - s0)
-    return int(math.floor(span / st + 1e-9)) + 1
+    passi = abs(s1 - s0) / st
+    return int(math.floor(passi + 1e-9)) + 1 if math.isfinite(passi) else None
 
 
 def y_generator_of(cfg: Dict[str, Any]) -> Tuple[Optional[str], Optional[int]]:

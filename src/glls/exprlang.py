@@ -53,6 +53,14 @@ class ErroreDiValore(ValueError):
         self.di_tipo = di_tipo
 
 
+class NomeIgnoto(ValueError):
+    """Un nome che lo scope non ha: ``nome`` dice quale."""
+
+    def __init__(self, message: str, nome: str):
+        super().__init__(message)
+        self.nome = nome
+
+
 class PotenzaFuoriScala(ValueError):
     """La guardia di ``_safe_pow``: e' nostra, il runtime calcola."""
 
@@ -170,7 +178,7 @@ def _unknown_name(name: str, scope: Iterable[Any]) -> ValueError:
     espressione lo raggiunge (``1``, li', e' il numero)."""
     names = ", ".join(sorted({n for n in scope if isinstance(n, str)}
                              | CONSTANT_NAMES))
-    return ValueError(f"expr: nome ignoto '{name}' (disponibili: {names}).")
+    return NomeIgnoto(f"expr: nome ignoto '{name}' (disponibili: {names}).", name)
 
 
 def is_expr_node(spec: Any) -> bool:
@@ -336,6 +344,8 @@ def _let_error(name: str, exc: ValueError) -> ValueError:
     msg = f"expr: let.{name}: {msg}"
     if isinstance(exc, ErroreDiValore):
         return ErroreDiValore(msg, exc.nomi, exc.di_tipo)
+    if isinstance(exc, NomeIgnoto):
+        return NomeIgnoto(msg, exc.nome)
     return type(exc)(msg)
 
 
