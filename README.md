@@ -58,7 +58,8 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   per `i` da 0 a `n - 1` (fino a 256 voci), e l'errore nomina la prima che rompe:
   `ratio[i]` con piu' voci che elementi e' «voce 3 di 4: indice 2 fuori dal
   corredo». Se `n` o l'indice li muove `versions:`, `percorso:` o `for_each:`,
-  si tace;
+  si tace. Le manopole di `spread.let` qui sono nomi ignoti: le vedono solo le
+  espressioni dello stream generato;
 - **corredi** (`{list: [...]}`): dichiarazione malformata o nel blocco sbagliato,
   `spread.over` compreso, `len` di cio' che non e' un corredo, elementi che lo
   spread non legge (warning), tipo o `cycle` cambiati da `versions:`. L'errore

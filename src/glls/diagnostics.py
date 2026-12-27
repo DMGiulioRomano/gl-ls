@@ -1748,12 +1748,11 @@ def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
     # vale e' della entry che lo eredita.
     n_eff = (next(iter(counts)) if len(counts) == 1 and require_n
              and (n_decl is not None or raw_n is None or not n_noto) else None)
-    # le manopole di voce: il runtime le inietta nello stream generato, e qui
-    # restano nomi noti senza un valore
-    scope = manopole.con_voci(fuori, spread)
+    # le manopole di voce qui non si vedono: il runtime le inietta nello stream
+    # generato, dopo aver valutato lo spread
     for oe in expr_entries:
-        _check_spread_expr(bag, doc, spath, oe, n_eff, scope)
-    _check_spread_let(bag, doc, spath, spread, n_eff, scope)
+        _check_spread_expr(bag, doc, spath, oe, n_eff, fuori)
+    _check_spread_let(bag, doc, spath, spread, n_eff, fuori)
 
     if len(counts) > 1:
         det = ", ".join(f"{p}: {c}" for p, c in owned)
