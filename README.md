@@ -59,7 +59,9 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   `ratio[i]` con piu' voci che elementi e' «voce 3 di 4: indice 2 fuori dal
   corredo». Se `n` o l'indice li muove `versions:`, `percorso:` o `for_each:`,
   si tace. Le manopole di `spread.let` qui sono nomi ignoti: le vedono solo le
-  espressioni dello stream generato;
+  espressioni dello stream generato. E un'espressione ereditata dallo `spread:`
+  globale non vede le manopole di gruppo, che il runtime inietta prima della
+  fusione: se ha un omonimo nel suo `let`, usa quello;
 - **corredi** (`{list: [...]}`): dichiarazione malformata o nel blocco sbagliato,
   `spread.over` compreso, `len` di cio' che non e' un corredo, elementi che lo
   spread non legge (warning), tipo o `cycle` cambiati da `versions:`. L'errore

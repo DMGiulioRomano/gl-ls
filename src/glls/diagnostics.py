@@ -109,6 +109,9 @@ class Bag:
         self.items: List[types.Diagnostic] = []
         self._error_paths: List[KeyPath] = []
 
+    def detto(self, message: str) -> bool:
+        return any(d.message == message for d in self.items)
+
     def has_error_at(self, path: KeyPath, root: KeyPath) -> bool:
         """Dentro il valore ``root`` c'e' gia' un errore su ``path``, su cio' che
         lo contiene o su cio' che contiene. Quelli di ``_NOT_ABOUT_FORM`` non
@@ -171,8 +174,8 @@ def collect(doc: Document, m: StudyModel) -> List[types.Diagnostic]:
     _check_versions(bag, doc, m)
     _check_for_each(bag, doc, m)
     _check_gain_compensation(bag, doc, m)
-    _check_streams(bag, doc, m)
     _check_global_spread(bag, doc, m)
+    _check_streams(bag, doc, m)
     _check_engine_block(bag, doc, m, ("base",))
     _check_axes_exclusive(bag, doc, m)
     _check_loop_unit(bag, doc)
@@ -1672,9 +1675,12 @@ def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
     if not isinstance(spread, dict):
         return
     raw_n = spread.get("n")
-    fuori = manopole.in_scope_dello_spread(doc, spath)
-    n_noto = _n_noto(doc, spath, raw_n, fuori)
-    n_decl = _check_spread_n(bag, spath, raw_n, fuori)
+    scritto = doc.get(spath)
+    scritto = scritto if isinstance(scritto, dict) else {}
+    visto = manopole.spread_iniettato(doc, spath)
+    fuori_n = manopole.in_scope_del_nodo(doc, spath, scritto.get("n"))
+    n_noto = _n_noto(doc, spath, raw_n, fuori_n)
+    n_decl = _check_spread_n(bag, spath, visto.get("n"), fuori_n)
     if not n_noto:
         n_decl = None       # quello a riposo non e' il conteggio che gira
     # forma annidata ``over: {...}`` + chiavi dotted ``over.<path>`` al primo
@@ -1687,7 +1693,7 @@ def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
 
     entries = expand_over_items(items)
     owned: List[Tuple[str, int]] = []
-    expr_entries: List[Any] = []
+    expr_entries: List[str] = []
     senza_n = raw_n is None
     for oe in entries.values():
         _check_over_path(bag, m, _over_entry_kp(spath, oe), oe.path)
@@ -1732,7 +1738,7 @@ def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
             if isinstance(nn, int) and not isinstance(nn, bool):
                 owned.append((oe.path, nn))
         elif mk == "expr":
-            expr_entries.append(oe)
+            expr_entries.append(oe.path)
 
     # il gate esiste solo se l'Env di 'n' regge: con un picco malformato il
     # runtime si ferma prima, in _resolve_n, e non arriva mai a scriverlo
@@ -1750,9 +1756,13 @@ def _check_spread(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath,
              and (n_decl is not None or raw_n is None or not n_noto) else None)
     # le manopole di voce qui non si vedono: il runtime le inietta nello stream
     # generato, dopo aver valutato lo spread
-    for oe in expr_entries:
-        _check_spread_expr(bag, doc, spath, oe, n_eff, fuori)
-    _check_spread_let(bag, doc, spath, spread, n_eff, fuori)
+    visti = expand_over_items(over_items(visto))
+    scritti = expand_over_items(over_items(scritto))
+    for path in expr_entries:
+        qui = scritti[path].strategy if path in scritti else None
+        _check_spread_expr(bag, doc, spath, visti[path], n_eff,
+                           manopole.in_scope_del_nodo(doc, spath, qui))
+    _check_spread_let(bag, doc, spath, visto, n_eff, scritto.get("let"))
 
     if len(counts) > 1:
         det = ", ".join(f"{p}: {c}" for p, c in owned)
@@ -1814,6 +1824,7 @@ def _check_spread_n(bag: Bag, spath: KeyPath, raw_n: Any,
     si calcola non esistono ancora. Inietta invece le manopole di **documento e
     di gruppo**: ``n: {expr: "k"}`` con ``k`` nel ``let:`` funziona, ed e' la
     forma con cui ``n: {expr: "len(ratio)"}`` lega la popolazione a un corredo.
+    ``raw_n`` le ha gia' nel suo ``let`` (``manopole.spread_iniettato``).
     """
     if raw_n is None:
         return None
@@ -1821,15 +1832,15 @@ def _check_spread_n(bag: Bag, spath: KeyPath, raw_n: Any,
         return _check_spread_n_env(bag, spath, raw_n)
     if exprlang.is_expr_node(raw_n):
         try:
-            text, let = exprlang.parse_expr_node(
-                exprlang.inject(raw_n, fuori.valori))
+            text, let = exprlang.parse_expr_node(raw_n)
         except ValueError as e:
             bag.add(spath + ("n",), str(e), code="expr", prefer_value=True)
             return None
         try:
             out = exprlang.eval_expr(text, {**fuori.valori, **let})
         except ValueError as e:
-            if fuori.crede(e, let):
+            ereditato = bag.doc.get(spath + ("n",)) is None
+            if fuori.crede(e, let) and not (ereditato and bag.detto(str(e))):
                 bag.add(spath + ("n",), str(e), code="expr", prefer_value=True)
             return None
         if not fuori.note(manopole.nomi_usati(raw_n)):
@@ -1938,10 +1949,11 @@ _LET_BAND_KEYS = frozenset({"base", "range", "seed", "distribution", "drift"})
 
 
 def _check_spread_let(bag: Bag, doc: Document, spath: KeyPath, spread: Any,
-                      n: Optional[int], scope: Manopole) -> None:
+                      n: Optional[int], scritto: Any) -> None:
     """Manopole di voce ``spread.let``: solo ``expr`` (con ``i``/``n``) e banda
     (``base``); ``values``/``ramp`` sono errore (conteggio ridondante con
-    ``over``). Le expr si valutano per ogni voce, con le manopole in scope."""
+    ``over``). Le expr si valutano per ogni voce, con le manopole in scope.
+    ``scritto`` e' il ``let`` della entry, senza quello del globale."""
     voice = spread.get("let") if isinstance(spread, dict) else None
     if not isinstance(voice, dict):
         return
@@ -1962,7 +1974,9 @@ def _check_spread_let(bag: Bag, doc: Document, spath: KeyPath, spread: Any,
             continue
         if exprlang.is_expr_node(node):
             _check_voci(bag, _scritto_o_spread(doc, spath, kp), kp + ("expr",),
-                        f"let:{var}", node, n, scope)
+                        f"let:{var}", node, n, manopole.in_scope_del_nodo(
+                            doc, spath, scritto.get(var)
+                            if isinstance(scritto, dict) else None))
 
 
 def _check_spread_expr(bag: Bag, doc: Document, spath: KeyPath, oe,
@@ -1985,14 +1999,17 @@ def _check_spread_expr(bag: Bag, doc: Document, spath: KeyPath, oe,
 
     expr_kp = _over_marker_kp(spath, oe, "expr")
     reserved = sorted({"i", "n"} & set(let if isinstance(let, dict) else ()))
+    expr_kp = _scritto_o_spread(doc, spath, expr_kp)
     if reserved:
-        bag.add(let_kp,
-                f"spread.over['{oe.path}'] expr: {reserved} riservati (indice e "
-                "conteggio degli stream generati) — ridefinirli in 'let' e' errore.",
-                code="expr-reserved")
+        msg = (f"spread.over['{oe.path}'] expr: {reserved} riservati (indice e "
+               "conteggio degli stream generati) — ridefinirli in 'let' e' errore.")
+        # il nome puo' venire da una manopola iniettata: allora il nodo non ha
+        # un ``let`` suo su cui dirlo
+        qui = let_kp if doc.entry(doc.written_path(let_kp)) else expr_kp
+        if not (expr_kp == spath and bag.detto(msg)):
+            bag.add(qui, msg, code="expr-reserved")
         return
     # un pescaggio-banda vale uno scalare, ma non si sa quale
-    expr_kp = _scritto_o_spread(doc, spath, expr_kp)
     _check_voci(bag, expr_kp, expr_kp, oe.path, node, n,
                 scope.con(dict.fromkeys(rand_let, 1.0)))
 
@@ -2009,9 +2026,11 @@ def _check_voci(bag: Bag, node_kp: KeyPath, expr_kp: KeyPath, nome: str,
     ``spread._strategy_values``: si ferma alla prima che rompe, e la nomina.
 
     Con ``n`` ignoto resta la voce 0, che c'e' sempre. Un errore che dipende da
-    un nome di cui non si sa il valore non si riporta."""
+    un nome di cui non si sa il valore non si riporta, e uno ereditato dal
+    globale nemmeno, se sta gia' la'. ``node`` ha gia' le manopole nei ``let``
+    (``manopole.spread_iniettato``)."""
     try:
-        text, let = exprlang.parse_expr_node(exprlang.inject(node, scope.valori))
+        text, let = exprlang.parse_expr_node(node)
     except ValueError as e:
         bag.add(node_kp, str(e), code="expr", prefer_value=True)
         return
@@ -2027,6 +2046,8 @@ def _check_voci(bag: Bag, node_kp: KeyPath, expr_kp: KeyPath, nome: str,
                 return      # la guardia e' nostra: il runtime calcola
             if not scope.crede(e, let):
                 continue
+            if node_kp[2:] == ("spread",) and bag.detto(str(e)):
+                return
             voce = f"spread: {nome}, voce {i + 1} di {n}: " if n else ""
             bag.add(expr_kp if bag.doc.entry(bag.doc.written_path(expr_kp))
                     else node_kp, voce + str(e), code="expr", prefer_value=True)
@@ -4297,7 +4318,8 @@ def _check_corredi_consumo(bag: Bag, doc: Document) -> None:
                     if exprlang.is_corredo(v) and k not in scope.finte}
         if not visibili or not _n_noto(doc, spath, spread.get("n"), scope):
             continue
-        n = _check_spread_n(Bag(doc), spath, spread.get("n"), scope)
+        n = _check_spread_n(Bag(doc), spath, exprlang.inject(
+            spread.get("n"), scope.valori), scope)
         if n is None:
             continue
         for var, corredo in visibili.items():

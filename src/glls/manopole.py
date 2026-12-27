@@ -127,10 +127,34 @@ def in_scope(doc: Document, path: KeyPath) -> Manopole:
     return di_documento(doc)
 
 
-def in_scope_dello_spread(doc: Document, spath: KeyPath) -> Manopole:
-    """Le manopole che lo spread a ``spath`` si vede iniettare: documento, e
-    gruppo se e' di uno stream."""
-    return di_gruppo(doc, spath[1]) if spath[0] == "streams" else di_documento(doc)
+# Il runtime inietta le manopole di gruppo nella entry, e **poi** la fonde col
+# blocco ``spread:`` globale: un nodo che viene dal globale non le vede, e se ha
+# un omonimo nel suo ``let`` usa quello.
+
+
+def spread_iniettato(doc: Document, spath: KeyPath) -> Any:
+    """Lo spread a ``spath``, fuso col globale, con le manopole gia' nei
+    ``let`` dei nodi che le ricevono."""
+    globale = exprlang.inject(doc.get(("spread",)), di_documento(doc).valori)
+    if spath[0] != "streams":
+        return globale
+    return merged_spread(globale, exprlang.inject(
+        doc.get(spath), di_gruppo(doc, spath[1]).valori))
+
+
+def in_scope_del_nodo(doc: Document, spath: KeyPath, scritto: Any) -> Manopole:
+    """Le manopole che vede un nodo dello spread a ``spath``. ``scritto`` e'
+    cio' che ne dice la entry, ``None`` se viene tutto dal globale: quelle di
+    gruppo entrano solo se le nomina un'espressione scritta li'."""
+    documento = di_documento(doc)
+    if spath[0] != "streams":
+        return documento
+    gruppo, nomi = di_gruppo(doc, spath[1]), nomi_usati({"_": scritto})
+    return Manopole(
+        {**documento.valori,
+         **{k: v for k, v in gruppo.valori.items() if k in nomi}},
+        documento.finte | gruppo.finte & nomi,
+        documento.mosse | gruppo.mosse & nomi)
 
 
 # --- risoluzione -------------------------------------------------------------

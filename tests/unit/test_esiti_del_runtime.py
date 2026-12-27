@@ -80,3 +80,96 @@ def test_una_manopola_di_voce_del_globale():
 @pytest.mark.parametrize("testo", VOCE_VERDI)
 def test_le_manopole_di_voce_dove_si_vedono(testo):
     assert _diags(testo) == []
+
+
+# --- 2. lo ``spread:`` globale non vede le manopole di gruppo ----------------
+
+
+def _globale(globale, gruppo="{ratio: {list: [1, 2]}}", spread="{n: 2}",
+             documento=""):
+    return (TESTA + (f"let: {documento}\n" if documento else "")
+            + f"spread: {globale}\nstreams:\n  g:\n    let: {gruppo}\n"
+            + '    base: {volume: {expr: "ratio[0]"}}\n'
+            + f"    spread: {spread}\n")
+
+
+SUO = '{over: {base.pan: {expr: "ratio[i]", let: {ratio: {list: [5]}}}}}'
+SENZA_LET = '{over: {base.pan: {expr: "ratio[i]"}}}'
+SUA = '{n: 2, over: {base.pan: {expr: "ratio[i]"}}}'
+UNO = "{ratio: {list: [1]}}"
+FUORI = ("expr: indice 1 fuori dal corredo 'ratio', che ha 1 elementi (indici "
+         "0..0 dall'inizio, -1..-1 dalla fine)")
+
+GLOBALE_ROSSI = [
+    (_globale(SUO), "spread: base.pan, voce 2 di 2: " + FUORI),
+    (_globale('{let: {r: {expr: "ratio[i]", let: {ratio: {list: [5]}}}}, '
+              'over: {base.volume: {values: [1, 2]}}}').replace(
+                  '"ratio[0]"}', '"ratio[0]"}, pan: {expr: "r"}'),
+     "spread: let:r, voce 2 di 2: " + FUORI),
+    # il conteggio e' quello del corredo del globale, non del gruppo
+    (_globale('{n: {expr: "len(ratio)", let: {ratio: {list: [5, 6, 7]}}}, '
+              'over: {base.pan: {expr: "1 / (i - 2)"}}}', spread="{}"),
+     "spread: base.pan, voce 3 di 3: expr: divisione o modulo per zero"),
+]
+GLOBALE_VERDI = [
+    _globale(SUO.replace("[5]", "[5, 6]"), gruppo=UNO),
+    # il nodo dello stream le vede, anche sopra un let ereditato
+    _globale(SUO, spread=SUA),
+    _globale(SUO.replace("[5]", "[5], cycle: true"), gruppo=UNO, spread=SUA),
+    # la manopola di documento invece vince, nel globale come altrove
+    _globale(SUO.replace("ratio", "k"), documento="{k: {list: [1, 2]}}"),
+    _globale('{n: {expr: "len(ratio)", let: {ratio: {list: [5, 6]}}}, '
+             'over: {base.pan: {values: [1, 2]}}}', gruppo=UNO, spread="{}"),
+]
+
+
+@pytest.mark.parametrize("testo, atteso", GLOBALE_ROSSI)
+def test_un_nodo_del_globale_usa_il_suo_let(testo, atteso):
+    (d,) = _errori(testo)
+    assert d.message.startswith(atteso)
+    assert _riga(testo, d).startswith("spread:")
+    assert d.range.start.line > testo.splitlines().index("streams:")
+
+
+@pytest.mark.parametrize("testo", GLOBALE_VERDI)
+def test_chi_vince_fra_globale_gruppo_e_documento(testo):
+    assert _diags(testo) == []
+
+
+def test_un_nome_ignoto_del_globale_si_dice_una_volta():
+    """Senza il ``let`` omonimo la manopola di gruppo resta un nome ignoto:
+    l'errore sta sul blocco globale, e chi lo eredita non lo ripete."""
+    for testo in (_globale(SENZA_LET),
+                  _globale('{n: {expr: "len(ratio)"}, '
+                           'over: {base.pan: {values: [1, 2]}}}', spread="{}"),
+                  _globale(SENZA_LET.replace("ratio[i]", "foo"))):
+        (d,) = _errori(testo)
+        assert d.message.startswith("expr: nome ignoto")
+        assert d.range.start.line < testo.splitlines().index("streams:")
+
+
+def test_un_valore_mosso_del_gruppo_non_copre_quello_del_globale():
+    """``for_each:`` muove la ``k`` del gruppo, non quella del globale."""
+    testo = _globale('{over: {base.pan: {expr: "ratio[i + k]", '
+                     'let: {k: 0, ratio: {list: [5]}}}}}',
+                     gruppo="{k: 0, ratio: {list: [1, 2]}}").replace(
+        '"ratio[0]"', '"ratio[k]"').replace(
+        "streams:", "for_each: {streams.g.let.k: [0, 1]}\nstreams:")
+    (d,) = _errori(testo)
+    assert d.message.startswith("spread: base.pan, voce 2 di 2: " + FUORI)
+
+
+def test_una_manopola_che_si_chiama_come_l_indice():
+    """Iniettata nel ``let`` del nodo, ridefinisce un nome dello spread."""
+    testo = _globale('{over: {base.pan: {expr: "i"}}}',
+                     gruppo="{i: 1, ratio: {list: [1]}}").replace(
+        '"ratio[0]"', '"ratio[0] * i"')
+    assert _diags(testo) == []          # il globale non la vede
+    testo = testo.replace("{n: 2}", '{n: 2, over: {base.pan: {expr: "i"}}}')
+    (d,) = _errori(testo)
+    assert d.code == "expr-reserved"
+    assert _riga(testo, d).startswith("spread: {n: 2")
+    # quella di documento si inietta anche nel globale, e si dice una volta
+    testo = _globale('{over: {base.pan: {expr: "n"}}}', documento="{n: 3}")
+    (d,) = _errori(testo)
+    assert _riga(testo, d).startswith("spread: {over")
