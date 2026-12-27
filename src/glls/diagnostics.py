@@ -168,7 +168,7 @@ def collect(doc: Document, m: StudyModel) -> List[types.Diagnostic]:
     _check_sections(bag, doc, m)
     _check_root(bag, doc, m)
     _check_axes(bag, doc, m)
-    _check_enumerated_axes(bag, doc, m)
+    _check_merged_axes(bag, doc, m)
     _check_sweep(bag, doc, m, ("sweep",))
     _check_stack(bag, doc, m, ())
     _check_versions(bag, doc, m)
@@ -727,7 +727,7 @@ def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
                     code="no-generator")
 
         # un dominio enumerato ha regole sue, lette sul documento fuso per
-        # stream (``_check_enumerated_axes``): qui generatore, slot e bounds
+        # stream (``_check_merged_axes``): qui generatore, slot e bounds
         # parlerebbero di numeri
         enum = EI.enumerated_domain(cfg.get("path", name))
         walk = m.walk_for(name)
@@ -752,12 +752,6 @@ def _check_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
                         + who,
                         code="n-ownership",
                         data={"fix": {"kind": "add-n", "path": list(apath)}})
-        elif markers and walk is not None:
-            bag.add(("stack", name),
-                    f"Asse '{name}': la camminata-X possiede n, ma il generatore Y "
-                    f"'{markers[0]}' enumera i valori. Usa la banda senza 'n' su "
-                    f"axes.{name}, oppure togli la camminata (stack.{name}).",
-                    code="n-ownership")
 
         if markers == ["ramp"] and enum is None:
             _check_ramp(bag, apath + ("ramp",), cfg.get("ramp"), f"Asse '{name}'",
@@ -835,8 +829,9 @@ class _Finding:
     prefer_value: bool = False
 
 
-def _check_enumerated_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
-    """Gli assi che elencano i propri valori (``EI.enumerated_domain``).
+def _check_merged_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
+    """Le regole che incrociano ``axes:`` e gli altri blocchi: gli assi che
+    elencano i propri valori (``EI.enumerated_domain``), e chi possiede ``n``.
 
     Nel runtime le regole stanno in tre posti — ``study_spec`` (dominio,
     generatore, ``step``), ``envelope_sweep`` e ``stack`` (dove un nome non si
@@ -848,7 +843,7 @@ def _check_enumerated_axes(bag: Bag, doc: Document, m: StudyModel) -> None:
     found: Dict[Tuple[KeyPath, str, str], Tuple[_Finding, List[str]]] = {}
     views = stream_views(doc, m)
     for view in views:
-        for f in _enumerated_findings(view):
+        for f in (*_enumerated_findings(view), *_walk_and_count(view)):
             _f, who = found.setdefault((f.path, f.code, f.message), (f, []))
             who.append(str(view.stream))
     for f, who in found.values():
@@ -886,6 +881,46 @@ def _enumerated_findings(view: StreamView) -> Iterator[_Finding]:
             continue
         if dom.kind == "categorical":
             yield from _categorical_moved(view, name, cfg, axes)
+
+
+def _walk_and_count(view: StreamView) -> Iterator[_Finding]:
+    """La camminata-X possiede ``n``: un asse che conta i suoi valori, perche'
+    li enumera o perche' e' una banda con ``n``, non puo' averla.
+
+    Il rilievo va sulla camminata, o su cio' che la entry ci ha messo di suo se
+    il documento da solo reggeva."""
+    axes = view.data.get("axes")
+    for name, cfg in axes.items() if isinstance(axes, dict) else ():
+        conta = _conta(view.data, name)
+        if (conta is None or name in AXES_RESERVED
+                or EI.enumerated_domain(cfg.get("path", name)) is not None):
+            continue
+        dove: KeyPath = ("stack", name)
+        if _conta(view.doc.data, name) is None:
+            dove = (view.origin.get(("axes", name, conta))
+                    or view.origin.get(("stack", name, "base"))
+                    or view.anchor(dove))
+        gen = "band" if conta == "n" else conta
+        yield _Finding(
+            dove,
+            f"Asse '{name}': la camminata-X 'base' possiede n, ma il "
+            f"generatore Y '{gen}' enumera i valori. Usa la banda senza 'n' su "
+            f"axes.{name}, oppure togli la camminata-X (stack.{name}).",
+            "n-ownership")
+
+
+def _conta(data: Dict[str, Any], name: Any) -> Optional[str]:
+    """La chiave con cui l'asse ``name`` conta i suoi valori, se in ``data`` ha
+    anche la camminata-X."""
+    axes, stack = data.get("axes"), data.get("stack")
+    cfg = axes.get(name) if isinstance(axes, dict) else None
+    walk = stack.get(name) if isinstance(stack, dict) else None
+    if not (isinstance(cfg, dict) and isinstance(walk, dict) and "base" in walk):
+        return None
+    for k in ("values", "ramp"):
+        if k in cfg:
+            return k
+    return "n" if "base" in cfg and "n" in cfg else None
 
 
 def _enumerated_values(view: StreamView, name: str, cfg: Dict[str, Any],

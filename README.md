@@ -20,7 +20,8 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 - chiavi sconosciute con suggerimento ("Forse intendevi `values`?") e quick fix;
 - generatori Y mutuamente esclusivi (`values` | `ramp` | banda);
 - **n-ownership** nelle due direzioni (banda senza `n` senza camminata-X;
-  camminata-X con Y che enumera);
+  camminata-X con una Y che conta i suoi valori: `values`, `ramp` o banda con
+  `n`), sul documento fuso di ogni stream;
 - bounds engine su `baseline`, `values` e sugli envelope di `base.*`
   (density da 0.01 in su, volume [-120, 24], ...), compreso il floor di
   `grain.duration` a **1 campione** (`1/output_sr`), quello dell'engine —

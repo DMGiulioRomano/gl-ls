@@ -173,3 +173,66 @@ def test_una_manopola_che_si_chiama_come_l_indice():
     testo = _globale('{over: {base.pan: {expr: "n"}}}', documento="{n: 3}")
     (d,) = _errori(testo)
     assert _riga(testo, d).startswith("spread: {over")
+
+
+# --- 3. ``n`` sull'asse insieme alla camminata -------------------------------
+
+CAMMINATA = "stack: {density: {base: 1, range: 2}}"
+CON_N = TESTA.replace("20, base", "20, n: 4, base")
+CON_VALUES = TESTA.replace("base: 20, range: 1", "values: [10, 20]")
+ENTRY = "{base: {pan: 1}}"
+
+
+def _stream(*entry, testa=TESTA, camminata=True):
+    if not camminata:
+        testa = testa.replace(CAMMINATA, "stack: {}")
+    return testa + "streams:\n" + "".join(
+        f"  g{k}: {e}\n" for k, e in enumerate(entry))
+
+
+# (documento, inizio della riga segnalata, stream nominati)
+N_ROSSI = [
+    (CON_N, "stack:", ""),
+    (_stream(ENTRY, testa=CON_N), "stack:", ""),
+    (_stream("{stack: {density: null}}", ENTRY, testa=CON_N), "stack:", "'g1'"),
+    (_stream("{%s}" % CAMMINATA, ENTRY, testa=CON_N, camminata=False),
+     "g0:", "'g0'"),
+    # chi scrive ``n`` nella entry: il rilievo sta li'
+    (_stream("{axes: {density: {n: 3}}}", ENTRY), "g0:", "'g0'"),
+    (_stream(ENTRY, "{axes.density.n: 3}"), "g1:", "'g1'"),
+    (_stream("{spread: {over: {axes.density.n: {values: [2, 3]}}}}"), "g0:", ""),
+    (_stream("{spread: {over: {stack.density.base: {values: [2, 3]}}}}",
+             testa=CON_N, camminata=False), "g0:", ""),
+    # il documento da solo non regge gia': una causa, un rilievo
+    (_stream("{stack: {density: {base: 2}}}", "{axes: {density: {n: 3}}}",
+             testa=CON_N), "stack:", ""),
+    (_stream(ENTRY, testa=CON_VALUES), "stack:", ""),
+    (_stream("{axes: {density: {values: [1, 2]}}}"), "g0:", ""),
+]
+N_VERDI = [
+    TESTA,
+    _stream(ENTRY),
+    _stream("{stack: {density: null}}", "{stack.density: null}", testa=CON_N),
+    _stream(ENTRY, testa=CON_N, camminata=False),
+    _stream("{axes: {density: {base: 20, range: 1}}}", testa=CON_VALUES),
+]
+
+
+@pytest.mark.parametrize("testo, riga, quali", N_ROSSI)
+def test_la_camminata_e_l_asse_non_contano_tutti_e_due(testo, riga, quali):
+    (d,) = _errori(testo)
+    assert d.code == "n-ownership"
+    gen = "values" if "generatore Y 'values'" in d.message else "band"
+    assert gen == ("values" if "density: {values" in testo
+                   or testo.startswith(CON_VALUES) else "band")
+    assert d.message == (
+        "Asse 'density': la camminata-X 'base' possiede n, ma il generatore Y "
+        f"'{gen}' enumera i valori. Usa la banda senza 'n' su axes.density, "
+        "oppure togli la camminata-X (stack.density)."
+        + (f" Stream: {quali}." if quali else ""))
+    assert _riga(testo, d).startswith(riga)
+
+
+@pytest.mark.parametrize("testo", N_VERDI)
+def test_conta_uno_solo(testo):
+    assert _errori(testo) == []

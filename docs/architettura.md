@@ -231,7 +231,7 @@ Tre strati, tutti puri e testabili senza LSP:
   `test_snapshot_granstudies.py`, non importato — e non ha `all`, che in
   `base.grain.envelope` e' una parola dell'engine e non una finestra. Le regole
   incrociano blocchi diversi (`axes`, `sweep`, `stack`) e un override puo'
-  risolverle o violarle, percio' `_check_enumerated_axes` non guarda il
+  risolverle o violarle, percio' `_check_merged_axes` non guarda il
   documento base ma quello **fuso** per stream, come il runtime. Lo ricostruisce
   `merged.py`, che di ogni chiave ricorda chi l'ha scritta: il rilievo cade su
   una riga vera, e un difetto del documento si dice una volta sola. Le due
