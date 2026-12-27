@@ -4166,6 +4166,12 @@ def _check_let_corredi(bag: Bag, doc: Document, kp: KeyPath, blocco: Any,
                         "avrebbe nessun indice da cui essere letta.",
                         code=codes.CORREDO, prefer_value=True)
                 continue
+            if manopole.scrive_for_each(doc.data, ".".join(map(str, qui))):
+                # i numeri li mette ogni combinazione: qui conta la sola forma
+                problema = generatori.corredo_problem(nome, val)
+                if problema:
+                    bag.add(qui, problema, code=codes.CORREDO, prefer_value=True)
+                continue
             try:
                 generatori.parse_corredo(exprlang.inject(val, sopra), nome, seed=0)
             except generatori.NonRisolvibile:

@@ -133,3 +133,22 @@ def test_un_n_dichiarato_male_e_comunque_dichiarato(n):
 def test_n_assente_resta_senza_fonte():
     (d,) = _diags(_g("{over: {base.pan: {expr: 'i'}}}"))
     assert d.code == "spread-no-n"
+
+
+# --- valori a riposo che nessuna combinazione usa ----------------------------
+
+
+@pytest.mark.parametrize("dentro, asse", [
+    ("{n: 0, base: 1}", "let.ratio.list.n"),
+    ("{ramp: {start: 0, stop: 3, step: 0}}", "let.ratio.list.ramp.step"),
+])
+def test_un_numero_riscritto_da_for_each_non_si_giudica(dentro, asse):
+    """``for_each:`` scrive il valore prima che ``let:`` si risolva: quello a
+    riposo non gira mai. La forma della dichiarazione si guarda lo stesso."""
+    corpo = (f"let: {{ratio: {{list: {dentro}}}}}\n"
+             + _g("{n: 2, over: {base.pan: {expr: 'ratio[0] * i'}}}"))
+    assert [d.code for d in _diags(corpo)] == ["corredo"]
+    corpo += f"for_each: {{{asse}: {{values: [1, 2]}}}}\n"
+    assert _diags(corpo) == []
+    malformato = corpo.replace("{list:", "{boh: 1, list:")
+    assert "corredo" in {d.code for d in _diags(malformato)}
