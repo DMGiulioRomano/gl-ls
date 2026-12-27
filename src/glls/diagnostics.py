@@ -1339,6 +1339,13 @@ def _check_sweep(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath) -> None
                         code="ordering-min-axes", prefer_value=True)
             seen: set = set()
             for j, ax in enumerate(ordering):
+                if isinstance(ax, (list, dict)):
+                    # anche ``[density, [pan]]`` scritto a meta'
+                    bag.add(spath + ("orderings", i, j),
+                            f"orderings: asse sconosciuto {ax!r} (dichiarati: "
+                            f"{sorted_keys(names)}).",
+                            code="unknown-axis", prefer_value=True)
+                    continue
                 if names and ax not in names:
                     sug = _suggest(str(ax), sorted_keys(names))
                     extra = f" Forse '{sug}'?" if sug else ""
@@ -1362,7 +1369,8 @@ def _check_sweep(bag: Bag, doc: Document, m: StudyModel, spath: KeyPath) -> None
                      and any(isinstance(o, list) and o for o in orderings))
     if isinstance(orders, list) and has_orderings:
         decl = list(m.axes)
-        ordering_seqs = {tuple(o) for o in orderings if isinstance(o, list)}
+        ordering_seqs = {tuple(o) for o in orderings if isinstance(o, list)
+                         and not any(isinstance(ax, (list, dict)) for ax in o)}
         auto_seqs = {
             combo
             for o in orders
@@ -1539,8 +1547,9 @@ def _check_walk_runaway(bag: Bag, doc: Document, m: StudyModel,
         return
     est = duration / step
     if est > MAX_WALK_POINTS:
+        quanti = int(est) if math.isfinite(est) else "infiniti"
         bag.add(epath + ("base",),
-                f"stack.{name}: ~{int(est)} breakpoint stimati (> {MAX_WALK_POINTS}) "
+                f"stack.{name}: ~{quanti} breakpoint stimati (> {MAX_WALK_POINTS}) "
                 f"su duration={duration:g}s — il walk andrebbe in errore "
                 "anti-runaway.",
                 types.DiagnosticSeverity.Warning, code="walk-runaway",
