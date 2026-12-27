@@ -57,6 +57,8 @@ def _engine():
 
 GS = _granstudies()
 E = _engine()
+#: ``None`` in un motore di prima di PGE #324, che il tetto non ce l'ha.
+TETTO = E and getattr(E["builder"], "COMPACT_REPS_MAX", None)
 needs_engine = pytest.mark.skipif(
     E is None, reason="sorgenti di PGE (da #211 in poi) non trovati: la "
                       "verifica vale per chi ha entrambi i repo")
@@ -124,6 +126,21 @@ def compatti():
     yield BASE[:2]
 
 
+def oltre_il_tetto():
+    """Il compatto con una ripetizione di troppo, contro ogni valore degli altri
+    slot. Una sola sopra il tetto, mai di piu': se il guard del motore sparisse,
+    un numero grande riempirebbe la memoria di chi lancia i test."""
+    if not TETTO:
+        return
+    slot = [PATTERN, END, None, INTERP, DIST, WRAP]
+    for i, valori in enumerate(slot):
+        for v in valori or [100_001]:
+            c = list(BASE)
+            c[2] = 100_001
+            c[i] = v
+            yield c[:max(3, i + 1)]
+
+
 PUNTI = [
     [0, 1], [0.5, 2], [0.2, 3], [1, 1], [-1, 5], [True, 1], [0, True], [0, "a"],
     ["a", 1], [0.5, 1, "step"], [0.5, 1, "boh"], [0.5, 1, None], [0.5], [0, 1, 2, 3],
@@ -158,6 +175,11 @@ def corpus():
     for _ in range(1500):
         yield [r.choice(pezzi + PUNTI + GRUPPI + comp)
                for _ in range(r.randint(1, 4))]
+    # in coda, e fuori dai pezzi estratti a sorte: il corpus di prima resta lo
+    # stesso
+    for c in oltre_il_tetto():
+        yield c
+        yield [[0, 1], c, [1, 2]]
 
 
 def _uguali(mio, suo, casi):
@@ -173,6 +195,24 @@ def test_il_builder():
     assert 0.1 < sum(rifiuta(parse, c) for c in casi) / len(casi) < 0.9
     _uguali(lambda c: list(FORMA.builder_problems(c)),
             lambda c: rifiuta(parse, c), casi)
+
+
+@needs_engine
+@pytest.mark.skipif(
+    not TETTO, reason="il motore caricato e' di prima di PGE #324. Nella suite "
+                      "intera vince quello di granstudies: per confrontare il "
+                      "tetto si lancia questo file da solo, con $PGE_SRC")
+def test_il_tetto_delle_ripetizioni():
+    """A 100 000 costruiscono tutti e due, a 100 001 nessuno dei due. Gli altri
+    slot e i vicini stanno in ``oltre_il_tetto``, dentro il corpus."""
+    assert FORMA._MAX_REPS == TETTO == 100_000
+    parse = E["builder"].EnvelopeBuilder.parse
+    corpo = lambda n: [[[0, 1], [100, 2]], 1.0, n]
+    _uguali(lambda c: list(FORMA.builder_problems(c)),
+            lambda c: rifiuta(parse, c),
+            [c for n in (100_000, 100_001) for c in (corpo(n), [[0, 1], corpo(n)])])
+    assert not rifiuta(parse, corpo(100_000))
+    assert rifiuta(parse, corpo(100_001))
 
 
 @needs_engine
@@ -234,7 +274,7 @@ def test_la_manopola():
             GS.band(base=GS.expand_env(c, seed=1, path="s"), range=1, n=3, seed=1)
         return rifiuta(usa)
 
-    casi = [c for c in compatti()
+    casi = [c for c in itertools.chain(compatti(), oltre_il_tetto())
             if len(c) >= 3 and isinstance(c[0], list)
             and (not c[0] or all(isinstance(p, list) for p in c[0]))]
     _uguali(lambda c: F.errori(F.let_documento(c)), runtime, casi)
@@ -270,6 +310,8 @@ def test_ogni_difetto_ferma_lo_stream(stream, chiave):
     stream(scrivi([[[0, y], [100, y]], 1.0, 2, interp, "exponential"]))
     for difetto, (corpo, _) in F.corpi(y, interp).items():
         if (chiave, difetto) == F.FUORI:
+            continue
+        if difetto == "n_reps_oltre_il_tetto" and not TETTO:
             continue
         assert rifiuta(stream, scrivi(corpo)), difetto
 
