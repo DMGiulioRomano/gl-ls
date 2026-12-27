@@ -661,6 +661,42 @@ def test_una_manopola_di_documento_letta_da_for_each():
     assert "let-unreferenced" not in {d.code for d in _diags(testo)}
 
 
+# --- 11. ``versions:`` senza nessun asse (#81) -------------------------------
+
+SENZA_ASSI = [
+    TESTA + "versions: {duration: 8}\n",
+    TESTA + "versions: {chunk: 2, onset: 0}\n",
+    TESTA + "for_each: {versions.duration: [6, 8]}\nversions: {duration: 8}\n",
+]
+CON_UN_ASSE = [
+    _versions("a: [1, 2]", LEGGE_RIPOSO),
+    # lo mette ogni combinazione
+    _versions("chunk: 1", LEGGE_RIPOSO,
+              altro="for_each: {q: {u: {versions.a: {values: [1]}}, "
+                    "w: {versions.a: {values: [2, 3]}}}}\n"),
+]
+
+
+@pytest.mark.parametrize("testo", SENZA_ASSI)
+def test_versions_senza_assi(testo):
+    (d,) = _diags(testo)
+    assert (d.severity.name, d.code) == ("Error", "versions-no-axes")
+    assert d.message.startswith(
+        "versions: servono assi oltre alle chiavi riservate "
+        "'onset'/'duration'/'chunk'.")
+    assert _riga(testo, d).startswith("versions:")
+
+
+@pytest.mark.parametrize("testo", CON_UN_ASSE)
+def test_versions_con_un_asse(testo):
+    assert _diags(testo) == []
+
+
+@pytest.mark.parametrize("blocco", ["versions: {}\n", "versions:\n"])
+def test_versions_lasciato_vuoto_tace(blocco):
+    assert _diags(TESTA + blocco) == []
+
+
 # --- il confronto coi comandi veri -------------------------------------------
 
 
@@ -836,5 +872,20 @@ def test_le_non_lette_fermano_solo_versions(testo, nomi):
 @serve_il_runtime
 @pytest.mark.parametrize("testo", LETTE)
 def test_le_lette_anche_per_il_runtime(testo):
+    for comando in _comandi(testo):
+        assert runtime(testo, comando) is None
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", SENZA_ASSI)
+def test_senza_assi_solo_versions_si_ferma(testo):
+    assert runtime(testo, "stack") is None
+    (d,) = _diags(testo)
+    assert d.message.startswith(runtime(testo, "versions").split(" Rimedio:")[0])
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", CON_UN_ASSE)
+def test_con_un_asse_anche_per_il_runtime(testo):
     for comando in _comandi(testo):
         assert runtime(testo, comando) is None

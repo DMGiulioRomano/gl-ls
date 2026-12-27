@@ -1580,8 +1580,21 @@ def _check_versions(bag: Bag, doc: Document, m: StudyModel) -> None:
                     "un bool ne' un float.",
                     code="versions-chunk", prefer_value=True)
 
+    assi = set(versions) - set(VERSIONS_RESERVED)
+    # lasciato vuoto e' un blocco che si sta scrivendo, e gli assi puo' metterli
+    # una combinazione di ``for_each:``
+    if versions and not assi and not any(
+            p.split(".")[0] == "versions"
+            and p.split(".")[1:2] not in [[k] for k in VERSIONS_RESERVED]
+            for p in manopole.scritti_da_for_each(doc.data)):
+        bag.add(vpath,
+                "versions: servono assi oltre alle chiavi riservate "
+                "'onset'/'duration'/'chunk'. Dichiara almeno un asse, es. "
+                "'d: {values: [1, 2, 3]}'.",
+                code="versions-no-axes")
+
     # vuote valgono assenti, e una combinazione di ``for_each:`` puo' metterle
-    if (set(versions) - set(VERSIONS_RESERVED)
+    if (assi
             and all(versions.get(k) is None and not manopole.scrive_for_each(
                 doc.data, f"versions.{k}") for k in ("onset", "duration"))
             and not m.has_top_duration):    # quella offre gia' di spostarsi qui
