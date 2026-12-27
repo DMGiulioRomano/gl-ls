@@ -73,7 +73,8 @@ Language server (LSP) per il **linguaggio di granulazione** degli
   sta sulla dichiarazione: chi usa un corredo gia' segnalato non ne aggiunge;
 - **manopole `let:`** a tre livelli (documento / gruppo `streams.*` / voce
   `spread.let`): ombreggiamento fra i livelli vietato, manopola non
-  referenziata da nessuna espressione, `values`/`ramp` in `spread.let`, nomi in
+  referenziata da nessuna espressione (di quella di gruppo contano solo le
+  espressioni del suo stream), `values`/`ramp` in `spread.let`, nomi in
   scope delle expr risolti anche sulle manopole; collisione fra `spread.let` e
   le variabili di `versions:`;
 - **forma compatta a cicli** (`[pattern, 1, n_reps, ...]`, il ventaglio

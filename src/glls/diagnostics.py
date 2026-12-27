@@ -4177,11 +4177,15 @@ def _check_let_blocks(bag: Bag, doc: Document, m: StudyModel) -> None:
         group_names = set(_let_names(group_let))
         gpath: KeyPath = ("streams", sname, "let")
         if isinstance(group_let, dict):
+            # la vede solo la sua entry, com'e' scritta: non un altro stream,
+            # e nemmeno lo ``spread:`` globale (``group_let._guard_referenced``)
+            suoi = _nomi_letti(doc, scfg)
             for var, val in group_let.items():
                 if var in doc_names:
                     _shadow(bag, gpath + (var,), var, "documento")
-                elif var not in used:
-                    _unreferenced(bag, gpath + (var,), var, f"gruppo '{sname}'")
+                elif var not in suoi:
+                    _unreferenced(bag, gpath + (var,), var, f"gruppo '{sname}'",
+                                  altrove=var in used)
                 _check_compact_knob(bag, gpath + (var,), val,
                                     f"streams['{sname}'].let['{var}']")
 
@@ -4214,11 +4218,14 @@ def _shadow(bag: Bag, path: KeyPath, var: str, ancestor: str) -> None:
             code="let-shadow")
 
 
-def _unreferenced(bag: Bag, path: KeyPath, var: str, where: str) -> None:
+def _unreferenced(bag: Bag, path: KeyPath, var: str, where: str,
+                  altrove: bool = False) -> None:
     bag.add(path,
             f"let: la manopola '{var}' ({where}) non e' referenziata da nessuna "
             "espressione — una manopola non usata e' inerte (come una variabile "
-            "di 'versions:' non referenziata).",
+            "di 'versions:' non referenziata)."
+            + (" Chi legge un'omonima fuori da questo stream non legge questa."
+               if altrove else ""),
             code="let-unreferenced")
 
 

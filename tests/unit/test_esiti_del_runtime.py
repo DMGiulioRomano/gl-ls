@@ -760,6 +760,64 @@ def test_una_traiettoria_su_un_corredo_di_gruppo():
         testo, "stack")
 
 
+# --- 13. una manopola di gruppo mai letta, con un'omonima altrove (#81) ------
+
+SUA_K = '{let: {k: 2}, base: {pan: {expr: "k"}}}'
+
+
+def _gruppi(*entry, altro=""):
+    return (TESTA + altro + "streams:\n"
+            + "".join(f"  g{k}: {e}\n" for k, e in enumerate(entry)))
+
+
+# mai letta nella entry che la dichiara: e' sempre la prima
+MAI_LETTA = [
+    _gruppi("{let: {k: 1}}", SUA_K),
+    _gruppi("{let: {k: 1}, spread: {n: 2, over: {base.pan: {expr: 'i'}}}}", SUA_K),
+    _gruppi("{let: {k: {list: [1]}}}", SUA_K),
+    # la legge il ``base:`` di documento, che ne ha una sua
+    _gruppi("{let: {k: 1}}").replace(
+        "c.wav", 'c.wav, pan: {expr: "k", let: {k: 1}}'),
+]
+LETTA = [
+    _gruppi(SUA_K, SUA_K),
+    _gruppi('{let: {k: 1, j: {expr: "k + 1"}}, base: {pan: {expr: "j"}}}', SUA_K),
+    _gruppi('{let: {k: 1}, spread: {n: 2, over: {base.pan: {expr: "i * k"}}}}',
+            SUA_K),
+    _gruppi('{let: {k: 1}, spread: {n: 2, let: {v: {expr: "i * k"}}, '
+            'over: {base.volume: {values: [0, -3]}}}, base: {pan: {expr: "v"}}}',
+            SUA_K),
+    _gruppi('{let: {k: 1}, base: {pan: {expr: "1"}}}', SUA_K,
+            altro=SPOSTA_EXPR.replace("'a'", "'k'").replace("a * 2", "k * 2")),
+]
+
+
+@pytest.mark.parametrize("testo", MAI_LETTA)
+def test_una_manopola_di_gruppo_letta_solo_altrove(testo):
+    (d,) = _diags(testo)
+    assert (d.severity.name, d.code) == ("Error", "let-unreferenced")
+    assert "'k' (gruppo 'g0') non e' referenziata da nessuna espressione" in (
+        d.message)
+    assert "omonima" in d.message
+    assert _riga(testo, d).startswith("g0:")
+
+
+@pytest.mark.parametrize("testo", LETTA)
+def test_una_manopola_letta_dal_suo_gruppo(testo):
+    assert _diags(testo) == []
+
+
+def test_senza_omonime_il_messaggio_e_quello_di_sempre():
+    (d,) = _diags(_gruppi("{let: {k: 1}}"))
+    assert d.code == "let-unreferenced" and "omonima" not in d.message
+
+
+def test_la_forma_puntata_tace():
+    """Il runtime non ci inietta le manopole: si corregge la'
+    (granulation-studies #111)."""
+    assert _diags(_gruppi('{let: {k: 1}, base.pan.expr: "k"}', SUA_K)) == []
+
+
 # --- il confronto coi comandi veri -------------------------------------------
 
 
@@ -965,3 +1023,16 @@ def test_i_mossi_anche_per_il_runtime(testo, atteso):
 @pytest.mark.parametrize("testo", NON_MOSSI)
 def test_i_non_mossi_anche_per_il_runtime(testo):
     assert [runtime(testo, c) for c in _comandi(testo)] == [None, None]
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", MAI_LETTA)
+def test_le_mai_lette_anche_per_il_runtime(testo):
+    assert "'k' non e' referenziata da nessuna espressione" in runtime(
+        testo, "stack")
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", LETTA)
+def test_le_lette_dal_gruppo_anche_per_il_runtime(testo):
+    assert runtime(testo, "stack") is None
