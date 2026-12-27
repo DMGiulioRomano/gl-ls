@@ -89,6 +89,9 @@ def corpi(y, interp):
         "n_reps_zero": ([bello, 1.0, 0], "compact-n-reps"),
         "n_reps_booleano": ([bello, 1.0, True], "compact-n-reps"),
         "n_reps_frazionario": ([bello, 1.0, 2.5], "compact-n-reps"),
+        # uno solo sopra il tetto, mai di piu': questi corpi vanno anche al
+        # motore, e senza il suo guard un numero grande riempie la memoria
+        "n_reps_oltre_il_tetto": ([bello, 1.0, 100_001], "compact-n-reps"),
         "end_time_booleano": ([bello, True, 2], "compact-end-time"),
         "end_time_infinito": ([bello, float("inf"), 2], "compact-end-time"),
         "end_time_zero": ([bello, 0, 2], "compact-end-time"),
@@ -176,6 +179,60 @@ def test_la_diagnostica_punta_allo_slot():
     riga = testo.splitlines()[d.range.start.line]
     assert riga[d.range.start.character:d.range.end.character] == "150"
     assert d.message.startswith("density:")
+
+
+# --- il tetto delle ripetizioni (PGE #324, gl-ls #82) -------------------------
+
+
+@pytest.mark.parametrize("scrivi", [
+    lambda c: {"density": c},
+    lambda c: {"density": [[0, 5], c]},
+    lambda c: {"density": {"points": c}},
+    lambda c: {"density": c, "time_mode": "normalized"},
+], ids=["diretta", "in_lista", "sotto_points", "normalized"])
+def test_le_ripetizioni_hanno_un_tetto(scrivi):
+    """Centomila passano, una di piu' no: e la frase dice il massimo e dove
+    guardare, perche' di solito e' uno zero di troppo."""
+    corpo = lambda n: [[[0, 5], [100, 9]], 1.0, n]
+    assert errori(studio(scrivi(corpo(100_000)))) == []
+    (d,) = errori(studio(scrivi(corpo(100_001))))
+    assert d.code == "compact-n-reps"
+    assert "sono al piu' 100000" in d.message
+    assert "100001" in d.message
+    assert "Controlla che non ci sia uno zero di troppo" in d.message
+
+
+def test_oltre_il_tetto_gli_altri_difetti_si_dicono_lo_stesso():
+    ds = errori(studio({"density": [
+        [[0, 5], [150, 9]], 1.0, 100_001, "linear", "banana"]}))
+    assert [d.code for d in ds] == [
+        "compact-x", "compact-n-reps", "compact-time-dist"]
+
+
+def test_il_tetto_vale_anche_dove_il_builder_non_riconosce_il_compatto():
+    """L'interp non e' una parola: per il motore l'elemento e' estraneo, e qui
+    si nomina ogni slot da correggere."""
+    ds = errori(studio({"density": [[[0, 5], [100, 9]], 1.0, 100_001, 5]}))
+    assert {d.code for d in ds} == {"compact-n-reps", "compact-interp"}
+
+
+def test_un_numero_smisurato_non_costa_niente():
+    """Il numero non arriva a nessun conto: ne' ai pesi della distribuzione ne'
+    ai breakpoint."""
+    ds = errori(studio({"density": [
+        [[[0, 5], [100, 9]], 1.0, 10 ** 12, None, "exp"],
+        [[[0, 5], [100, 9]], 2.0, 4]]}))
+    assert [d.code for d in ds] == ["compact-n-reps"]
+
+
+def test_un_numero_che_python_non_sa_scrivere_non_ferma_la_diagnostica():
+    """Un intero esadecimale si legge a qualunque lunghezza, ma ``repr`` si
+    rifiuta di scriverlo oltre le 4300 cifre decimali."""
+    testo = studio({"density": [[[0, 5], [100, 9]], 1.0, 77]}).replace(
+        "77]", "0x" + "F" * 5000 + "]")
+    (d,) = errori(testo)
+    assert d.code == "compact-n-reps"
+    assert len(d.message) < 400
 
 
 def test_la_partenza_segue_l_ultimo_breakpoint_del_ciclo_non_il_suo_end_time():
@@ -298,6 +355,7 @@ DIFETTI = {
     "y_testo": ([[[0, "a"], [100, 2]], 1, 2], "compact-point"),
     "n_reps_zero": ([BELLO, 1, 0], "compact-n-reps"),
     "n_reps_booleano": ([BELLO, 1, True], "compact-n-reps"),
+    "n_reps_oltre_il_tetto": ([BELLO, 1, 100_001], "compact-n-reps"),
     "end_time_booleano": ([BELLO, True, 2], "compact-end-time"),
     "end_time_in_secondi": ([BELLO, 50, 2], "compact-end-time"),
     "end_time_negativo": ([BELLO, -1, 2], "compact-end-time"),
@@ -322,6 +380,10 @@ def test_la_manopola_ben_formata_resta_pulita(dove):
     for corpo in ([BELLO, 1, 4], [BELLO, 1.0, 4, "linear", None, True],
                   [[[0, 1], [25, 2], [25, 1]], 1, 4, "linear", "exp"]):
         assert errori(MANOPOLE[dove](corpo)) == [], corpo
+
+
+def test_la_manopola_al_tetto_delle_ripetizioni_passa():
+    assert errori(let_documento([BELLO, 1, 100_000])) == []
 
 
 def test_la_manopola_prodotta_dallo_studio_non_valuta_i_conti():

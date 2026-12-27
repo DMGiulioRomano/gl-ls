@@ -50,9 +50,10 @@ TIME_DISTRIBUTIONS = {
 #: ``EnvelopeBuilder.DISCONTINUITY_OFFSET``.
 _OFFSET = 0.000001
 
-#: Oltre questi cicli i pesi di una distribuzione non si sommano: e' un conto da
-#: rifare a ogni tasto. Non si sa piu' ne' se trabocca ne' dove cade l'ultimo
-#: breakpoint, e chi segue si confronta con la partenza, che e' un minimo.
+#: ``COMPACT_REPS_MAX`` del motore (PGE #324): le ripetizioni piu' numerose che
+#: un compatto puo' chiedere. Il motore costruisce tutti i breakpoint al
+#: caricamento, e oltre si ferma con un errore invece di riempire la memoria.
+#: Conta le ripetizioni, non i punti prodotti.
 _MAX_REPS = 100_000
 
 _FORMS = ("breakpoint [t, v] o [t, v, type] con t e v numeri (anche {t, v, "
@@ -72,7 +73,10 @@ def _is_finite(v: Any) -> bool:
 
 
 def _short(v: Any) -> str:
-    testo = repr(v)
+    try:
+        testo = repr(v)
+    except ValueError:          # un intero oltre le 4300 cifre
+        return "un valore troppo lungo da scrivere"
     return testo if len(testo) <= 60 else testo[:57] + "..."
 
 
@@ -283,8 +287,7 @@ def _compact(c: list, base: SubPath, start: float,
         out.append(Problem(base + (1,), "compact-end-time", "forma compatta, "
                    f"'end_time' {_g(end_time)} non supera l'istante in cui il blocco "
                    f"comincia ({start:g}): e' un tempo assoluto, non una durata."))
-    if not _is_number(n_reps) or n_reps < 1:
-        out.append(_bad_reps(base, n_reps))
+    out.extend(_reps(base, n_reps))
     guasto = _distribution_problem(dist)
     if guasto:
         out.append(Problem(base + (4,), "compact-time-dist",
@@ -293,8 +296,6 @@ def _compact(c: list, base: SubPath, start: float,
         return out, start
     if types:
         out = list(_point_types(pattern, base + (0,)))
-    if n_reps > _MAX_REPS:
-        return out, start
     ultimo = _last_cycle(dist, n_reps, end_time - start)
     if ultimo is None:
         out.append(Problem(base + (4,), "compact-time-dist", "forma compatta, la "
@@ -317,10 +318,18 @@ def _bad_end_time(base: SubPath, v: Any) -> Problem:
                    f"{_short(v)}.")
 
 
-def _bad_reps(base: SubPath, v: Any) -> Problem:
-    return Problem(base + (2,), "compact-n-reps", "forma compatta, il numero di "
-                   "ripetizioni dev'essere un intero >= 1 ('true' non e' 1), non "
-                   f"{_short(v)}.")
+def _reps(base: SubPath, v: Any) -> Iterator[Problem]:
+    """Il numero di ripetizioni: un intero, da 1 a ``_MAX_REPS``."""
+    if not isinstance(v, int) or isinstance(v, bool) or v < 1:
+        yield Problem(base + (2,), "compact-n-reps", "forma compatta, il numero di "
+                      "ripetizioni dev'essere un intero >= 1 ('true' non e' 1), non "
+                      f"{_short(v)}.")
+    elif v > _MAX_REPS:
+        yield Problem(base + (2,), "compact-n-reps", "forma compatta, le "
+                      f"ripetizioni sono al piu' {_MAX_REPS} (ricevuto {_short(v)}): "
+                      "il motore costruisce tutti i breakpoint al caricamento, e "
+                      "oltre riempirebbero la memoria. Controlla che non ci sia "
+                      "uno zero di troppo.")
 
 
 def _broken_compact(c: list, base: SubPath) -> Iterator[Problem]:
@@ -334,8 +343,7 @@ def _broken_compact(c: list, base: SubPath) -> Iterator[Problem]:
         yield from _pattern(c[0], base + (0,))
     if not _is_number(c[1]) or not _is_finite(c[1]):
         yield _bad_end_time(base, c[1])
-    if not isinstance(c[2], int) or isinstance(c[2], bool) or c[2] < 1:
-        yield _bad_reps(base, c[2])
+    yield from _reps(base, c[2])
     slot = c[3:6] + [None] * 3
     if slot[0] is not None and not isinstance(slot[0], str):
         yield _bad_interp(base, slot[0])

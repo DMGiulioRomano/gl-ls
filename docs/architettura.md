@@ -334,9 +334,14 @@ Tre strati, tutti puri e testabili senza LSP:
   sui valori che un'altra chiave copre (`density` sotto `fill_factor`,
   `loop_dur` sotto `loop_end`, le probabilita' di un verso non dichiarato). Due
   blocchi compatti che si toccano sotto `time_mode: normalized` si decidono
-  sull'ultima cifra dopo la scala del motore, che qui non si rifa'. Oltre
-  100.000 cicli non si controlla se la distribuzione temporale trabocca: e' un
-  conto da rifare a ogni tasto.
+  sull'ultima cifra dopo la scala del motore, che qui non si rifa'.
+- Il tetto di `n_reps` (100 000, PGE #324, gl-ls #82) conta le ripetizioni, non
+  i punti prodotti: un pattern lunghissimo passa, qui come nel motore. Finche'
+  il submodule di granulation-studies resta ad `ace4ce8`, che il tetto non ce
+  l'ha, gl-ls e' piu' severo di quel motore. Nella suite intera i confronti
+  usano quel submodule e il test del tetto si salta: si lancia
+  `test_forma_envelope_motore.py` da solo, con `PGE_SRC` su un motore da
+  `9be719d` in poi.
 
 - Il documento **patchato** da una combinazione di `for_each:` non si valida per
   intero. Una patch assegna la chiave che nomina, e un documento sano puo'
