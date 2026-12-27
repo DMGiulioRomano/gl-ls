@@ -590,6 +590,77 @@ def test_il_gate_con_un_volume_scalare(testo):
     assert _diags(testo) == []
 
 
+# --- 10. una variabile di ``versions:`` che nessuno legge (#81) --------------
+
+
+def _versions(blocco, *entry, testa=TESTA, let="", altro=""):
+    return (testa + (f"let: {let}\n" if let else "") + altro
+            + f"versions: {{duration: 8, {blocco}}}\nstreams:\n"
+            + "".join(f"  g{k}: {e}\n" for k, e in enumerate(entry)))
+
+
+LEGGE_RIPOSO = '{base: {pan: {expr: "a", let: {a: 1}}}}'
+SPOSTA_EXPR = "for_each: {streams.g0.base.pan.expr: ['a', 'a * 2']}\n"
+NON_LETTE = [
+    (_versions("a: {values: [1, 2]}", ENTRY), ["a"]),
+    (_versions("a: [1, 2], b: {ramp: {start: 1, stop: 2, step: 1}}", ENTRY),
+     ["a", "b"]),
+    (_versions("x: {a: [1, 2], b: [3, 4]}", LEGGE_RIPOSO), ["b"]),
+    (_versions("x: {s1: {a: 1}, s2: {a: 2, b: 2}}", LEGGE_RIPOSO), ["b"]),
+    # il ``let:`` di documento si risolve al load, e sparisce
+    (_versions("a: [1, 2]", '{base: {pan: {expr: "k"}}}',
+               let='{a: 1, k: {expr: "a * 2"}}'), ["a"]),
+]
+LETTE = [
+    _versions("a: [1, 2]", LEGGE_RIPOSO),
+    _versions("a: [1, 2]", '{spread: {n: 2, over: {base.pan: {expr: "a * i"}}}}',
+              let="{a: 1}"),
+    _versions("a: [1, 2]", ENTRY, let="{a: 1}",
+              testa=TESTA.replace("base: 20,", "base: {expr: 'a * 10'},")),
+    # la legge una traiettoria, o il magazzino privato
+    _versions("a: [1, 2]", '{base: {pan: {expr: "b", let: {b: 1}}}}',
+              let="{a: 1}",
+              altro='percorso: {arco: 20, passo: 5, b: {expr: "a"}}\n'),
+    _versions("a: [1, 2]", ENTRY, altro='_m: {x: {expr: "a", let: {a: 1}}}\n'),
+    # l'espressione la mette ``for_each:``
+    _versions("a: [1, 2]", '{base: {pan: {expr: "1", let: {a: 1}}}}',
+              altro=SPOSTA_EXPR),
+]
+
+
+@pytest.mark.parametrize("testo, nomi", NON_LETTE)
+def test_una_variabile_che_nessuno_legge(testo, nomi):
+    trovati = _diags(testo)
+    assert [(d.severity.name, d.code) for d in trovati] == [
+        ("Error", "versions-unreferenced")] * len(nomi)
+    for d, nome in zip(trovati, nomi):
+        assert d.message.startswith(
+            f"versions: la manopola '{nome}' non e' referenziata da nessuna "
+            "espressione del documento.")
+        riga = testo.splitlines()[d.range.start.line]
+        assert riga[d.range.start.character:].startswith(nome + ":")
+
+
+@pytest.mark.parametrize("testo", LETTE)
+def test_una_variabile_letta_da_qualcuno(testo):
+    assert _diags(testo) == []
+
+
+def test_un_asse_che_for_each_riscrive_non_si_giudica():
+    testo = _versions("x: {a: [1, 2]}",
+                      '{base: {pan: {expr: "b", let: {b: 1}}}}',
+                      altro="for_each: {q: {u: {versions.x: {b: [1, 2]}}, "
+                            "w: {versions.x: {b: [3]}}}}\n")
+    assert _diags(testo) == []
+    assert runtime is None or runtime(testo, "versions") is None
+
+
+def test_una_manopola_di_documento_letta_da_for_each():
+    testo = _versions("a: [1, 2]", '{base: {pan: {expr: "1"}}}', let="{a: 1}",
+                      altro=SPOSTA_EXPR)
+    assert "let-unreferenced" not in {d.code for d in _diags(testo)}
+
+
 # --- il confronto coi comandi veri -------------------------------------------
 
 
@@ -752,3 +823,18 @@ def test_il_gate_rosso_anche_per_il_runtime(testo):
 @pytest.mark.parametrize("testo", GATE_VERDI)
 def test_il_gate_verde_anche_per_il_runtime(testo):
     assert runtime(testo, "stack") is None
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo, nomi", NON_LETTE)
+def test_le_non_lette_fermano_solo_versions(testo, nomi):
+    assert runtime(testo, "stack") is None
+    assert _diags(testo)[0].message.startswith(
+        runtime(testo, "versions").split(" Rimedio:")[0])
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", LETTE)
+def test_le_lette_anche_per_il_runtime(testo):
+    for comando in _comandi(testo):
+        assert runtime(testo, comando) is None

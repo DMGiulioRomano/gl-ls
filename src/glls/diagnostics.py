@@ -1608,6 +1608,42 @@ def _check_versions(bag: Bag, doc: Document, m: StudyModel) -> None:
                     "values/ramp/banda/lista) o a stati (Forma 2: dict di bundle), "
                     "non entrambi.",
                     code="versions-mixed-axis")
+    _check_versions_lette(bag, doc, versions)
+
+
+def _check_versions_lette(bag: Bag, doc: Document,
+                          versions: Dict[Any, Any]) -> None:
+    """Ogni manopola di ``versions:`` dev'essere letta da un'espressione
+    (``versions.parse_version_axes``): sulla sua chiave, una volta."""
+    letti = _letti_dal_comando(doc, "versions")
+    # letta solo dal ``let:`` di documento, dove manca: e' gia' un nome ignoto
+    let = doc.get(("let",))
+    dette = manopole.nomi_usati(let) - set(_let_names(let))
+    for asse, val in versions.items():
+        if asse in VERSIONS_RESERVED or manopole.scrive_for_each(
+                doc.data, f"versions.{asse}"):
+            continue
+        form, seq, bundle = _versions_axis_form(val)
+        # un asse malformato si ferma prima, e non per questo
+        if form == "single" and isinstance(val, (dict, list)):
+            nomi = [(asse,)]
+        elif form == "form1" and len(seq) == len(val):
+            nomi = [(asse, k) for k in seq]
+        elif form == "form2" and len(bundle) == len(val):
+            nomi = [(asse, stato, k) for stato in bundle for k in val[stato]]
+        else:
+            continue
+        for kp in nomi:
+            nome = kp[-1]
+            if (nome in letti or nome in dette or nome == exprlang.LINEAR_ENV_KEY
+                    or nome in exprlang.CONSTANT_NAMES or nome in ("i", "n")):
+                continue        # quelli riservati il runtime li ferma per altro
+            dette.add(nome)
+            bag.add(("versions",) + kp,
+                    f"versions: la manopola '{nome}' non e' referenziata da "
+                    "nessuna espressione del documento. Usala in un nodo-expr "
+                    f"(es. \"expr: '{nome}'\") oppure toglila dal blocco.",
+                    code="versions-unreferenced")
 
 
 def _is_versions_sequence(sub: Any) -> bool:
@@ -1672,9 +1708,8 @@ def _letti_dal_comando(doc: Document, blocco: str) -> set:
     """I nomi che il comando di ``blocco`` trova nelle espressioni del
     documento: non quelle del blocco stesso, e non quelle del ``let:`` di
     documento, che al load si risolve e sparisce."""
-    return {n for text in exprlang.expr_texts(
-                {k: v for k, v in doc.data.items() if k not in ("let", blocco)})
-            for n in exprlang.names_in(text)}
+    return _nomi_letti(doc, {k: v for k, v in doc.data.items()
+                             if k not in ("let", blocco)})
 
 
 def _percorso_supplied(doc: Document, m: StudyModel) -> Dict[Any, Any]:
@@ -4073,10 +4108,22 @@ def _is_number(v: Any) -> bool:
 def _referenced_names(doc: Document) -> set:
     """L'unione dei nomi referenziati da qualunque espressione del documento
     (i candidati a manopole effettivamente usate)."""
-    names: set = set()
-    for text in exprlang.expr_texts(doc.data):
-        names |= exprlang.names_in(text)
-    return names
+    return _nomi_letti(doc, doc.data)
+
+
+def _nomi_letti(doc: Document, node: Any) -> set:
+    """I nomi letti dalle espressioni di ``node`` e da quelle che una
+    combinazione di ``for_each:`` puo' scrivere: li' ogni testo vale, perche'
+    ``base.pan.expr: ['k', 'k * 2']`` e' una lista."""
+    testi = list(exprlang.expr_texts(node))
+    coda = [doc.data.get(FE.BLOCK)]
+    while coda:
+        x = coda.pop()
+        if isinstance(x, str):
+            testi.append(x)
+        elif isinstance(x, (dict, list)):
+            coda += x.values() if isinstance(x, dict) else x
+    return {n for text in testi for n in exprlang.names_in(text)}
 
 
 def _let_names(node: Any) -> List[str]:

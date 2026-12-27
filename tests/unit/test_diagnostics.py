@@ -1533,7 +1533,9 @@ def test_versions_non_mapping_flagged():
 def test_versions_generator_variables_not_flagged():
     # onset/duration/chunk sono riservate; ogni altra chiave e' una variabile
     # generatore Y e non va segnalata come chiave sconosciuta
-    text = VERSIONS + "  onset: 0\n  duration: 6\n  chunk: 4\n"
+    text = (VERSIONS + "  onset: 0\n  duration: 6\n  chunk: 4\n"
+            + "let: {d: 1, g: 2}\n"
+            + "streams: {s: {base: {pan: {expr: 'd + g'}}}}\n")
     assert codes(text) == set()
 
 
