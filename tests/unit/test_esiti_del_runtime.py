@@ -547,6 +547,49 @@ def test_le_regole_della_banda_valgono_anche_li(testo, codice, atteso):
         assert d.message.startswith("spread.let['v'] expr")
 
 
+# --- 9. ``spread.n`` come envelope e il volume scritto come espressione (#81) -
+
+
+def _gate(volume, base="", n="[[0, 1], [6, 3]]", testa=TESTA, let="{k: -3}"):
+    """``volume`` nella entry, ``base`` nel documento."""
+    if base:
+        testa = testa.replace("sample: c.wav", f"sample: c.wav, volume: {base}")
+    legge = '{expr: "i + k"}' if let else '{expr: "i"}'
+    return (testa + "streams:\n  g:\n" + (f"    let: {let}\n" if let else "")
+            + (f"    base: {{volume: {volume}}}\n" if volume else "")
+            + f"    spread: {{n: {n}, over: {{base.pan: {legge}}}}}\n")
+
+
+GATE_ROSSI = [
+    (_gate('{expr: "k"}'), "base: {volume"),
+    (_gate('{expr: "0 - 3"}', let=""), "base: {volume"),
+    (_gate("", base='{expr: "0 - 3"}'), "base: {onset"),
+]
+MOSSO = "for_each: {streams.g.base.volume: [-3, -6]}\n"
+GATE_VERDI = [
+    _gate("-3"),
+    _gate(""),
+    _gate('{expr: "k"}', n="3"),
+    # il numero lo mette ogni combinazione
+    _gate('{expr: "k"}', testa=TESTA + MOSSO),
+    _gate("[[0, -3], [1, -6]]", testa=TESTA + MOSSO),
+]
+
+
+@pytest.mark.parametrize("testo, riga", GATE_ROSSI)
+def test_il_gate_vuole_un_numero_non_un_espressione(testo, riga):
+    (d,) = _diags(testo)
+    assert (d.severity.name, d.code) == ("Error", "spread-n-gate")
+    assert "e' un'espressione" in d.message
+    assert "dev'essere uno scalare" in d.message
+    assert _riga(testo, d).startswith(riga)
+
+
+@pytest.mark.parametrize("testo", GATE_VERDI)
+def test_il_gate_con_un_volume_scalare(testo):
+    assert _diags(testo) == []
+
+
 # --- il confronto coi comandi veri -------------------------------------------
 
 
@@ -697,3 +740,15 @@ def test_le_bande_verdi_anche_per_il_runtime(testo):
 @pytest.mark.parametrize("testo", [t for t, _c, _m in BANDE_ROSSE])
 def test_le_bande_rosse_anche_per_il_runtime(testo):
     assert runtime(testo, "stack") is not None
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", [t for t, _r in GATE_ROSSI])
+def test_il_gate_rosso_anche_per_il_runtime(testo):
+    assert "genera il gate su 'volume'" in runtime(testo, "stack")
+
+
+@serve_il_runtime
+@pytest.mark.parametrize("testo", GATE_VERDI)
+def test_il_gate_verde_anche_per_il_runtime(testo):
+    assert runtime(testo, "stack") is None

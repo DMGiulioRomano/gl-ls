@@ -204,12 +204,14 @@ def test_nessun_gate_con_n_scalare():
     assert "spread-n-gate" not in _codes(text)
 
 
-def test_nodo_expr_sul_volume_che_da_uno_scalare_non_e_conflitto():
+def test_nodo_expr_sul_volume_che_da_uno_scalare_e_conflitto():
+    # il runtime legge il nodo, non il risultato: le manopole entrano solo nel
+    # suo ``let`` (gl-ls #81)
     text = _fan("[[0, 1], [1, 4]]").replace(
         "  sample: corpus.wav\n",
         "  sample: corpus.wav\n  volume: {expr: \"liv * 2\"}\n",
     ) + "let:\n  liv: -3\n"
-    assert "spread-n-gate" not in _codes(text)
+    assert "spread-n-gate" in _codes(text)
 
 
 def test_nodo_expr_sul_volume_che_da_un_envelope_e_conflitto():

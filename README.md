@@ -51,7 +51,7 @@ Language server (LSP) per il **linguaggio di granulazione** degli
 - coerenza dei conteggi in `spread` (n dichiarato vs posseduti); con **`n` come
   envelope** il conteggio e' il picco di `n(t)`, e i conflitti col gate che il
   runtime genera su `base.volume` (`over.base.volume` dichiarato, volume gia'
-  envelope) sono errore;
+  envelope o scritto come espressione) sono errore;
 - **nodi-expr valutati davvero** (stessa grammatica del runtime): nomi ignoti,
   Env⊙Env, divisione per zero, `i`/`n` riservati in spread. Le manopole entrano
   coi loro valori, corredi pescati compresi;

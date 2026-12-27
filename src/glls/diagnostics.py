@@ -2042,11 +2042,18 @@ def _check_n_env_gate(bag: Bag, doc: Document, spath: KeyPath,
                 code="spread-n-gate")
         return
     volume, vkp = _gate_volume(doc, spath)
-    if _is_gate_level(doc, volume, vkp):
+    # assente vale 0 dB, e un numero puo' metterlo ogni combinazione
+    if (volume is None or _num(volume) is not None
+            or any(manopole.scrive_for_each(doc.data, ".".join(map(str, kp)))
+                   for kp in (vkp, spath[:-1] + ("base", "volume")))):
         return
+    # di un nodo-expr il risultato non conta: le manopole entrano solo nel suo
+    # ``let``, e il runtime qui trova ancora il nodo
+    cosa = ("un'espressione" if exprlang.is_expr_node(volume)
+            else "un envelope")
     bag.add(vkp,
             "spread: 'n' come envelope genera il gate su 'volume', ma il volume "
-            "dichiarato e' un envelope — il gate lo sovrascriverebbe. Il livello "
+            f"dichiarato e' {cosa} — il gate lo sovrascriverebbe. Il livello "
             "'voce accesa' dev'essere uno scalare; per un profilo di volume "
             "proprio usa 'n' scalare e scrivi gli envelope in 'over.base.volume'.",
             code="spread-n-gate", prefer_value=True)
@@ -2060,24 +2067,6 @@ def _gate_volume(doc: Document, spath: KeyPath) -> Tuple[Any, KeyPath]:
     if isinstance(entry_base, dict) and "volume" in entry_base:
         return entry_base["volume"], spath[:-1] + ("base", "volume")
     return doc.get(("base", "volume")), ("base", "volume")
-
-
-def _is_gate_level(doc: Document, volume: Any, vkp: KeyPath) -> bool:
-    """True se ``volume`` regge come livello scalare del gate. Assente vale 0
-    dB. Un nodo-expr si giudica dal risultato — il runtime lo vede gia'
-    risolto (``apply_document_let`` gira prima di ``expand_spreads``) — e se
-    non risolve staticamente si tace, come altrove."""
-    if volume is None or _num(volume) is not None:
-        return True
-    if not exprlang.is_expr_node(volume):
-        return False
-    try:
-        text, let = exprlang.parse_expr_node(volume)
-        out = exprlang.eval_expr(
-            text, {**let, **manopole.in_scope(doc, vkp).valori})
-    except ValueError:
-        return True
-    return _num(out) is not None
 
 
 _LET_BAND_KEYS = frozenset({"base", "range", "seed", "distribution", "drift"})
